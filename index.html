@@ -555,7 +555,14 @@ function buildDashboard(rows) {
   const proyectistas = groupBy(rows, 'proyectista');
   const subestaciones= groupBy(rows, 'codi_sub');
   const alimentadores= groupBy(rows, r => nombreAlim(r));
-  const anios        = groupBy(rows, r => r.fecha_r ? r.fecha_r.slice(0,4) : '');
+  const anios        = groupBy(rows, r => {
+    if (!r.fecha_r) return '';
+    // formato D/M/YYYY o DD/MM/YYYY → tomar últimos 4 caracteres
+    const parts = r.fecha_r.trim().split('/');
+    if (parts.length === 3 && parts[2].length === 4) return parts[2];
+    // fallback: intentar slice(0,4) para formato YYYY-MM-DD
+    return r.fecha_r.slice(0,4);
+  });
   const sinGeo       = rows.filter(r => !r.geom || !r.geom.coordinates).length;
 
   // ── KPIs ────────────────────────────────────────────────────
