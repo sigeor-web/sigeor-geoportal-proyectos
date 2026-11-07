@@ -1,13 +1,24 @@
+
 name: Supabase keepalive
 
 on:
   schedule:
-    - cron: '0 8 */5 * *'   # cada 5 días a las 8am UTC
-  workflow_dispatch:          # también se puede ejecutar manualmente
+    - cron: '0 12 */5 * *'
+  workflow_dispatch:
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
       - name: Ping Supabase
-        run: psql "${{ secrets.SUPABASE_DB_URL }}" -c "SELECT 1;"
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://vkegcorcdiuujtwwlrqd.supabase.co/rest/v1/proyectos?select=id_pro&limit=1" \
+            -H "apikey: sb_publishable_vtdZvw10DWikrZYPpCu2HQ_OGihcKO_" \
+            -H "Authorization: Bearer sb_publishable_vtdZvw10DWikrZYPpCu2HQ_OGihcKO_")
+          echo "HTTP status: $STATUS"
+          if [ "$STATUS" != "200" ]; then
+            echo "Ping fallido con status $STATUS"
+            exit 1
+          fi
+          echo "Supabase activo OK"
