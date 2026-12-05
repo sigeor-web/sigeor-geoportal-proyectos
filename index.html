@@ -1,4 +1,3 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1"><style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -273,6 +272,32 @@ const SUPABASE_URL = 'https://vkegcorcdiuujtwwlrqd.supabase.co';
 const ANON_KEY     = 'sb_publishable_vtdZvw10DWikrZYPpCu2HQ_OGihcKO_';
 const CAMPOS = 'id_pro,geom,codigo,nombre,servicio,propietario,fiscalizador,proyectista,fecha_r,codi_alim,nom_alim,codi_sub,cod_trafo,pot_inst';
 const SKIP_FIELDS = ['geom','geometry','wkb_geometry','the_geom','shape','coord_x','coord_y'];
+const PAGE_SIZE = 1000; // Supabase devuelve como máximo 1000 filas por consulta (por defecto)
+
+// Descarga todas las filas de una tabla en páginas sucesivas.
+// Avanza según las filas recibidas y se detiene con una página vacía,
+// así funciona aunque el servidor tenga un límite menor a PAGE_SIZE.
+async function fetchAllPages(table, campos, orderBy) {
+  const all = [];
+  let offset = 0;
+  while (true) {
+    const url = `${SUPABASE_URL}/rest/v1/${table}?select=${campos}` +
+                `&order=${orderBy}.asc&limit=${PAGE_SIZE}&offset=${offset}`;
+    const res = await fetch(url, {
+      headers: { 'apikey': ANON_KEY, 'Authorization': `Bearer ${ANON_KEY}` }
+    });
+    if (!res.ok) throw new Error(`Supabase respondió ${res.status} (${table})`);
+    const page = await res.json();
+    if (!Array.isArray(page) || page.length === 0) break;
+    all.push(...page);
+    offset += page.length;
+    const loaderTxt = document.querySelector('#loader span');
+    if (table === 'proyectos' && loaderTxt) {
+      loaderTxt.textContent = `Cargando proyectos… ${all.length.toLocaleString()}`;
+    }
+  }
+  return all;
+}
 
 // ── State ────────────────────────────────────────────────────
 let allRows = [];
@@ -531,15 +556,20 @@ document.addEventListener('click', e => {
 let chartsBuilt = false;
 let alimentadoresLookup = {}; // cod_alim → nombre completo
 let allRowsForDash = null;    // proyectos en espera si lookup aún no llegó
+let alimLookupDone = false;   // true cuando la consulta de alimentadores terminó (con o sin datos)
+
+// Construye el dashboard solo cuando ambas consultas terminaron
+function tryBuildDashboard() {
+  if (alimLookupDone && allRowsForDash) buildDashboard(allRowsForDash);
+}
 
 // Fetch tabla alimentadores para lookup de nombres
-fetch(`${SUPABASE_URL}/rest/v1/alimentadores?select=cod_alim,alimentador`, {
-  headers: { 'apikey': ANON_KEY, 'Authorization': `Bearer ${ANON_KEY}` }
-}).then(r => r.ok ? r.json() : [])
+fetchAllPages('alimentadores', 'cod_alim,alimentador', 'cod_alim')
   .then(data => {
     data.forEach(r => { if (r.cod_alim) alimentadoresLookup[r.cod_alim.trim()] = r.alimentador || r.cod_alim; });
-    if (allRowsForDash) buildDashboard(allRowsForDash); // construir ahora si proyectos ya llegaron
-  }).catch(() => { if (allRowsForDash) buildDashboard(allRowsForDash); });
+  })
+  .catch(e => console.warn('alimentadores no cargó:', e))
+  .finally(() => { alimLookupDone = true; tryBuildDashboard(); });
 
 function nombreAlim(r) {
   const cod = (r.codi_alim || '').trim();
@@ -711,18 +741,13 @@ function groupBy(rows, keyFn) {
 const CAMPOS_BASE = 'id_pro,geom,codigo,nombre,servicio,propietario,fiscalizador,proyectista,fecha_r,codi_alim,nom_alim,codi_sub';
 
 function fetchProyectos(campos) {
-  return fetch(`${SUPABASE_URL}/rest/v1/proyectos?select=${campos}`, {
-    headers: { 'apikey': ANON_KEY, 'Authorization': `Bearer ${ANON_KEY}` }
-  }).then(res => {
-    if (!res.ok) {
-      // Si falla con los campos opcionales, reintenta sin ellos
-      if (campos !== CAMPOS_BASE) {
-        console.warn(`Campos opcionales no disponibles (${res.status}), reintentando sin cod_trafo/pot_inst`);
-        return fetchProyectos(CAMPOS_BASE);
-      }
-      throw new Error(`Supabase respondió ${res.status}`);
+  return fetchAllPages('proyectos', campos, 'id_pro').catch(err => {
+    // Si falla con los campos opcionales, reintenta sin ellos
+    if (campos !== CAMPOS_BASE) {
+      console.warn(`Campos opcionales no disponibles (${err.message}), reintentando sin cod_trafo/pot_inst`);
+      return fetchProyectos(CAMPOS_BASE);
     }
-    return res.json();
+    throw err;
   });
 }
 
@@ -764,7 +789,7 @@ fetchProyectos(CAMPOS)
 
   // Build dashboard — esperar lookup de alimentadores si aún no llegó
   allRowsForDash = rows;
-  if (Object.keys(alimentadoresLookup).length > 0) buildDashboard(rows);
+  tryBuildDashboard();
 })
 .catch(err => {
   document.getElementById('loader').style.display = 'none';
@@ -776,5 +801,3 @@ fetchProyectos(CAMPOS)
 </script>
 </body>
 </html>
-
-</body></html>
