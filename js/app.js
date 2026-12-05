@@ -1,7 +1,7 @@
 // ── Config ──────────────────────────────────────────────────
 const SUPABASE_URL = 'https://vkegcorcdiuujtwwlrqd.supabase.co';
 const ANON_KEY     = 'sb_publishable_vtdZvw10DWikrZYPpCu2HQ_OGihcKO_';
-const CAMPOS = 'id_pro,geom,codigo,nombre,servicio,propietario,fiscalizador,proyectista,fecha_r,codi_alim,nom_alim,codi_sub,cod_trafo,pot_inst';
+const CAMPOS = 'id_pro,geom,codigo,nombre,servicio,propietario,fiscalizador,proyectista,fecha_r,codi_alim,nom_alim,codi_sub,cod_trafo,serie,pot_inst';
 const SKIP_FIELDS = ['geom','geometry','wkb_geometry','the_geom','shape','coord_x','coord_y'];
 const PAGE_SIZE = 1000; // Supabase devuelve como máximo 1000 filas por consulta (por defecto)
 
@@ -132,6 +132,7 @@ const POPUP_ORDER = [
   { key: 'servicio',    label: 'Servicio'        },
   { key: 'pot_inst',    label: 'Pot. Instalada'  },
   { key: 'cod_trafo',   label: 'Cód. Transformador' },
+  { key: 'serie',       label: 'N° Serie Transf.' },
   { key: 'codi_sub',    label: 'Subestación'     },
   { key: 'nom_alim',    label: 'Alimentador'     },
   { key: 'fiscalizador',label: 'Fiscalizador'    },
@@ -197,9 +198,10 @@ function onSearch(q) {
     const nom  = String(r.nombre  || '').toLowerCase().trim();
     const srv  = String(r.servicio|| '').toLowerCase().trim();
     const prop = String(r.propietario||'').toLowerCase().trim();
+    const ser  = String(r.serie       ||'').toLowerCase().trim();
     const id   = String(r.id_pro  || '');
     return cod.includes(lq) || nom.includes(lq) ||
-           srv.includes(lq) || prop.includes(lq) || id === lq;
+           srv.includes(lq) || prop.includes(lq) || ser.includes(lq) || id === lq;
   })
   // primero los que coinciden por código exacto al inicio
   .sort((a, b) => {
@@ -219,7 +221,7 @@ function onSearch(q) {
       <div class="sd-item" data-idx="${i}" onclick="selectResult(${i})"
            style="${sinCoord ? 'opacity:.6' : ''}">
         <div class="sd-name">${r.codigo || '—'} &nbsp;<span style="font-weight:400;color:#555">${r.nombre || ''}</span></div>
-        <div class="sd-meta">${r.servicio || ''}${r.cod_trafo ? ' · T: ' + r.cod_trafo : ''}${r.pot_inst != null ? ' · ' + r.pot_inst + ' kVA' : ''}${r.codi_alim ? ' · ' + r.codi_alim : ''}${sinCoord ? ' · <em>sin coords</em>' : ''}</div>
+        <div class="sd-meta">${r.servicio || ''}${r.cod_trafo ? ' · T: ' + r.cod_trafo : ''}${r.serie ? ' · S/N: ' + r.serie : ''}${r.pot_inst != null ? ' · ' + r.pot_inst + ' kVA' : ''}${r.codi_alim ? ' · ' + r.codi_alim : ''}${sinCoord ? ' · <em>sin coords</em>' : ''}</div>
       </div>`;
     }).join('');
   }
@@ -475,7 +477,7 @@ function fetchProyectos(campos) {
   return fetchAllPages('proyectos', campos, 'id_pro').catch(err => {
     // Si falla con los campos opcionales, reintenta sin ellos
     if (campos !== CAMPOS_BASE) {
-      console.warn(`Campos opcionales no disponibles (${err.message}), reintentando sin cod_trafo/pot_inst`);
+      console.warn(`Campos opcionales no disponibles (${err.message}), reintentando sin cod_trafo/serie/pot_inst`);
       return fetchProyectos(CAMPOS_BASE);
     }
     throw err;
