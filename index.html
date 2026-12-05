@@ -28,9 +28,9 @@
   <span id="count" style="display:none"></span>
 
   <div class="nav-tabs">
-    <button class="nav-tab active" data-screen="map" onclick="showScreen('map')">🗺 Mapa</button>
-    <button class="nav-tab" data-screen="dashboard" onclick="showScreen('dashboard')">📊 Dashboard</button>
-    <button class="nav-tab" id="btn-tabla" onclick="toggleTabla()" title="Mostrar/ocultar la tabla de atributos">📋 Tabla</button>
+    <button class="nav-tab active" data-screen="map" onclick="showScreen('map')" title="Mapa">🗺 <span class="tab-txt">Mapa</span></button>
+    <button class="nav-tab" data-screen="dashboard" onclick="showScreen('dashboard')" title="Dashboard">📊 <span class="tab-txt">Dashboard</span></button>
+    <button class="nav-tab" id="btn-tabla" onclick="toggleTabla()" title="Mostrar/ocultar la tabla de atributos">📋 <span class="tab-txt">Tabla</span></button>
   </div>
 
   <div id="search-wrap">
@@ -54,6 +54,7 @@
       <span id="ap-count"></span>
       <button class="ap-btn" onclick="limpiarFiltrosTabla()">Limpiar filtros</button>
       <span class="ap-hint">Clic en una fila para ubicarla en el mapa</span>
+      <button class="ap-btn ap-pos" id="btn-tabla-pos" onclick="cambiarPosTabla()" title="Cambiar la posición de la tabla"></button>
       <button class="ap-btn ap-close" onclick="toggleTabla(false)" title="Cerrar">✕</button>
     </div>
     <div class="ap-body">

@@ -96,7 +96,12 @@ L.control.layers(
   { position: 'topright' }
 ).addTo(map);
 
-const cluster = L.markerClusterGroup({ chunkedLoading: true, spiderfyOnMaxZoom: true });
+const cluster = L.markerClusterGroup({
+  chunkedLoading: true, spiderfyOnMaxZoom: true,
+  // Mantener los puntos aunque queden fuera de la vista: si el popup obliga a
+  // desplazar el mapa (pantallas pequeñas), el punto no se quita y el popup no se cierra.
+  removeOutsideVisibleBounds: false
+});
 
 function circleStyle() {
   return { radius: 6, fillColor: '#00a651', color: '#003d6b',
@@ -155,7 +160,7 @@ function buildPopup(props, coords) {
               <tr><td>UTM Norte</td><td>${utm.y.toLocaleString()}</td></tr>
               <tr><td>Zona</td><td>17S</td></tr>`;
   }
-  return `${title}<div style="max-height:220px;overflow-y:auto">
+  return `${title}<div class="pup-scroll">
     <table class="pup-table">${rows}${utmRow}</table></div>`;
 }
 
@@ -307,6 +312,23 @@ let tablaFiltrada = [];
 let tablaOrden = { key: null, dir: 1 };
 let tablaSelId = null;
 let tablaTimer = null;
+// Posición del panel: 'izq' (mitad izquierda) o 'abajo'. Se recuerda en el navegador.
+let tablaPos = 'izq';
+try { tablaPos = localStorage.getItem('sigeor_tabla_pos') || 'izq'; } catch (e) {}
+aplicarPosTabla();
+
+function aplicarPosTabla() {
+  document.body.classList.toggle('tabla-izq', tablaPos === 'izq');
+  document.getElementById('btn-tabla-pos').textContent =
+    tablaPos === 'izq' ? '⬇ Mostrar abajo' : '⬅ Mostrar a la izquierda';
+}
+
+function cambiarPosTabla() {
+  tablaPos = tablaPos === 'izq' ? 'abajo' : 'izq';
+  try { localStorage.setItem('sigeor_tabla_pos', tablaPos); } catch (e) {}
+  aplicarPosTabla();
+  setTimeout(() => map.invalidateSize(), 50);
+}
 
 function escHtml(v) {
   return String(v ?? '').replace(/[&<>"']/g, c =>
