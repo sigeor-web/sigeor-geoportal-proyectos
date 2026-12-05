@@ -165,6 +165,20 @@ body { font-family: system-ui, -apple-system, sans-serif; background: #f4f7fb; }
 }
 body.tabla-abierta #attr-panel { display: flex; }
 body.tabla-abierta #map { bottom: var(--ap-h); }
+/* Variante: tabla en la mitad izquierda, mapa en la mitad derecha (pantallas anchas) */
+@media (min-width: 801px) {
+  body.tabla-izq #attr-panel {
+    top: 52px; bottom: 0; right: auto; width: 50vw; height: auto;
+    border-top: none; border-right: 3px solid #003d6b;
+    box-shadow: 3px 0 12px rgba(0,0,0,.25);
+  }
+  body.tabla-abierta.tabla-izq #map { bottom: 0; left: 50vw; }
+  body.tabla-izq .ap-hint { display: none; }
+  body.tabla-izq #ap-filter { flex: 1; min-width: 160px; }
+}
+@media (max-width: 800px) {
+  .ap-pos { display: none; } /* en pantallas angostas la tabla siempre va abajo */
+}
 .ap-head {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   padding: 6px 12px; background: #f0f4f9; border-bottom: 1px solid #dde4ee;

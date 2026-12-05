@@ -307,6 +307,23 @@ let tablaFiltrada = [];
 let tablaOrden = { key: null, dir: 1 };
 let tablaSelId = null;
 let tablaTimer = null;
+// Posición del panel: 'izq' (mitad izquierda) o 'abajo'. Se recuerda en el navegador.
+let tablaPos = 'izq';
+try { tablaPos = localStorage.getItem('sigeor_tabla_pos') || 'izq'; } catch (e) {}
+aplicarPosTabla();
+
+function aplicarPosTabla() {
+  document.body.classList.toggle('tabla-izq', tablaPos === 'izq');
+  document.getElementById('btn-tabla-pos').textContent =
+    tablaPos === 'izq' ? '⬇ Mostrar abajo' : '⬅ Mostrar a la izquierda';
+}
+
+function cambiarPosTabla() {
+  tablaPos = tablaPos === 'izq' ? 'abajo' : 'izq';
+  try { localStorage.setItem('sigeor_tabla_pos', tablaPos); } catch (e) {}
+  aplicarPosTabla();
+  setTimeout(() => map.invalidateSize(), 50);
+}
 
 function escHtml(v) {
   return String(v ?? '').replace(/[&<>"']/g, c =>
