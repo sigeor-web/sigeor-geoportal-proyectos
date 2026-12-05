@@ -162,8 +162,8 @@ function buildPopup(props, coords) {
 // ── Screen switcher ──────────────────────────────────────────
 function showScreen(name) {
   currentScreen = name;
-  document.querySelectorAll('.nav-tab').forEach((t,i) => {
-    t.classList.toggle('active', (i === 0 && name === 'map') || (i === 1 && name === 'dashboard'));
+  document.querySelectorAll('.nav-tab[data-screen]').forEach(t => {
+    t.classList.toggle('active', t.dataset.screen === name);
   });
   const mapEl  = document.getElementById('screen-map');
   const dashEl = document.getElementById('screen-dashboard');
@@ -177,7 +177,7 @@ function showScreen(name) {
     mapEl.classList.remove('active');
     mapDiv.style.display = 'none';
     dashEl.style.display = 'block';
-    dashEl.style.display = 'block';
+    toggleTabla(false); // la tabla vive sobre el mapa
   }
   // hide search dropdown on switch
   closeDrop();
@@ -233,7 +233,11 @@ function selectResult(i) {
   if (!r) return;
   closeDrop();
   document.getElementById('search-input').value = r.codigo || r.nombre || '';
+  ubicarProyecto(r);
+}
 
+// Centra el mapa en un proyecto y abre su popup
+function ubicarProyecto(r) {
   if (currentScreen !== 'map') showScreen('map');
 
   if (!r.geom || !r.geom.coordinates) {
@@ -241,15 +245,19 @@ function selectResult(i) {
     toast.style.background = '#e67e22';
     toast.textContent = `"${r.codigo || r.nombre}" no tiene coordenadas registradas`;
     toast.style.display = 'block';
-    setTimeout(() => { toast.style.display = 'none'; }, 3500);
+    setTimeout(() => { toast.style.display = 'none'; toast.style.background = ''; }, 3500);
     return;
   }
 
   const latlng = L.latLng(r.geom.coordinates[1], r.geom.coordinates[0]);
   const lyr = markerIndex[r.id_pro];
   if (lyr) {
+    // zoomToShowLayer acerca o despliega el grupo hasta que el punto sea visible.
+    // Si ya está en zoom 16 o más, solo se centra (sin cambiar zoom) para no
+    // volver a agrupar los puntos superpuestos que el grupo acaba de desplegar.
     cluster.zoomToShowLayer(lyr, () => {
-      map.setView(latlng, 16);
+      if (map.getZoom() < 16) map.setView(lyr.getLatLng(), 16, { animate: false });
+      else map.panTo(lyr.getLatLng(), { animate: false });
       lyr.openPopup();
     });
   } else {
@@ -277,6 +285,128 @@ function highlightDrop(items) {
   items.forEach((el, i) => el.style.background = i === selIdx ? '#e8f0ff' : '');
   if (items[selIdx]) items[selIdx].scrollIntoView({ block: 'nearest' });
 }
+
+// ── Tabla de atributos ───────────────────────────────────────
+const TABLA_COLS = [
+  { key: 'codigo',       label: 'Código'        },
+  { key: 'nombre',       label: 'Nombre'        },
+  { key: 'servicio',     label: 'Servicio'      },
+  { key: 'cod_trafo',    label: 'Cód. Transf.'  },
+  { key: 'serie',        label: 'N° Serie'      },
+  { key: 'pot_inst',     label: 'Pot. (kVA)', num: true },
+  { key: 'codi_sub',     label: 'Subestación'   },
+  { key: 'codi_alim',    label: 'Cód. Alim.'    },
+  { key: 'nom_alim',     label: 'Alimentador'   },
+  { key: 'propietario',  label: 'Propietario'   },
+  { key: 'fiscalizador', label: 'Fiscalizador'  },
+  { key: 'proyectista',  label: 'Proyectista'   },
+  { key: 'fecha_r',      label: 'Fecha'         },
+];
+let tablaAbierta = false;
+let tablaFiltrada = [];
+let tablaOrden = { key: null, dir: 1 };
+let tablaSelId = null;
+let tablaTimer = null;
+
+function escHtml(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function toggleTabla(abrir) {
+  abrir = (abrir === undefined) ? !tablaAbierta : abrir;
+  if (abrir && currentScreen !== 'map') showScreen('map');
+  tablaAbierta = abrir;
+  document.body.classList.toggle('tabla-abierta', abrir);
+  document.getElementById('btn-tabla').classList.toggle('active', abrir);
+  if (abrir) {
+    if (!document.querySelector('#ap-table thead tr')) construirCabeceraTabla();
+    renderTabla();
+  }
+  setTimeout(() => map.invalidateSize(), 50);
+}
+
+function construirCabeceraTabla() {
+  const thead = document.querySelector('#ap-table thead');
+  thead.innerHTML =
+    '<tr>' + TABLA_COLS.map(c =>
+      `<th data-key="${c.key}" onclick="ordenarTabla('${c.key}')" title="Ordenar">${c.label} <span class="ap-sort"></span></th>`
+    ).join('') + '</tr>' +
+    '<tr class="ap-col-filters">' + TABLA_COLS.map(c =>
+      `<th><input type="text" data-key="${c.key}" placeholder="Filtrar…" oninput="onTablaFilter()"></th>`
+    ).join('') + '</tr>';
+}
+
+function onTablaFilter() {
+  clearTimeout(tablaTimer);
+  tablaTimer = setTimeout(renderTabla, 150);
+}
+
+function limpiarFiltrosTabla() {
+  document.getElementById('ap-filter').value = '';
+  document.querySelectorAll('.ap-col-filters input').forEach(i => i.value = '');
+  renderTabla();
+}
+
+function ordenarTabla(key) {
+  tablaOrden = (tablaOrden.key === key) ? { key, dir: -tablaOrden.dir } : { key, dir: 1 };
+  renderTabla();
+}
+
+function renderTabla() {
+  const norm = v => String(v ?? '').toLowerCase().trim();
+  const global = norm(document.getElementById('ap-filter').value);
+  const colF = [...document.querySelectorAll('.ap-col-filters input')]
+    .map(i => ({ key: i.dataset.key, q: norm(i.value) }))
+    .filter(f => f.q);
+
+  tablaFiltrada = allRows.filter(r =>
+    (!global || TABLA_COLS.some(c => norm(r[c.key]).includes(global))) &&
+    colF.every(f => norm(r[f.key]).includes(f.q))
+  );
+
+  if (tablaOrden.key) {
+    const { key, dir } = tablaOrden;
+    const num = TABLA_COLS.find(c => c.key === key)?.num;
+    tablaFiltrada.sort((a, b) => {
+      const va = a[key], vb = b[key];
+      if (va == null || va === '') return 1;
+      if (vb == null || vb === '') return -1;
+      if (num || (typeof va === 'number' && typeof vb === 'number')) return (va - vb) * dir;
+      return String(va).localeCompare(String(vb), 'es', { numeric: true }) * dir;
+    });
+  }
+  document.querySelectorAll('#ap-table th[data-key] .ap-sort').forEach(s => {
+    const k = s.parentElement.dataset.key;
+    s.textContent = tablaOrden.key === k ? (tablaOrden.dir > 0 ? '▲' : '▼') : '';
+  });
+
+  document.getElementById('ap-count').textContent =
+    `${tablaFiltrada.length.toLocaleString()} de ${allRows.length.toLocaleString()}`;
+
+  const tbody = document.querySelector('#ap-table tbody');
+  if (tablaFiltrada.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="${TABLA_COLS.length}" class="ap-empty">Sin resultados</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = tablaFiltrada.map((r, i) => {
+    const sinCoord = !r.geom || !r.geom.coordinates;
+    const cls = [sinCoord ? 'ap-nocoord' : '', r.id_pro === tablaSelId ? 'ap-sel' : ''].join(' ').trim();
+    return `<tr data-i="${i}" class="${cls}" title="${sinCoord ? 'Sin coordenadas' : 'Ubicar en el mapa'}">` +
+      TABLA_COLS.map(c => `<td>${escHtml(r[c.key])}</td>`).join('') + '</tr>';
+  }).join('');
+}
+
+document.querySelector('#ap-table tbody').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-i]');
+  if (!tr) return;
+  const r = tablaFiltrada[+tr.dataset.i];
+  if (!r) return;
+  tablaSelId = r.id_pro;
+  document.querySelectorAll('#ap-table tbody tr.ap-sel').forEach(x => x.classList.remove('ap-sel'));
+  tr.classList.add('ap-sel');
+  ubicarProyecto(r);
+});
 
 function closeDrop() {
   document.getElementById('search-dropdown').style.display = 'none';

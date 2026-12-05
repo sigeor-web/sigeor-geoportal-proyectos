@@ -28,8 +28,9 @@
   <span id="count" style="display:none"></span>
 
   <div class="nav-tabs">
-    <button class="nav-tab active" onclick="showScreen('map')">🗺 Mapa</button>
-    <button class="nav-tab" onclick="showScreen('dashboard')">📊 Dashboard</button>
+    <button class="nav-tab active" data-screen="map" onclick="showScreen('map')">🗺 Mapa</button>
+    <button class="nav-tab" data-screen="dashboard" onclick="showScreen('dashboard')">📊 Dashboard</button>
+    <button class="nav-tab" id="btn-tabla" onclick="toggleTabla()" title="Mostrar/ocultar la tabla de atributos">📋 Tabla</button>
   </div>
 
   <div id="search-wrap">
@@ -43,6 +44,25 @@
 <!-- ── Map screen ── -->
 <div id="screen-map" class="screen active">
   <div id="map"></div>
+
+  <!-- ── Tabla de atributos (panel inferior) ── -->
+  <div id="attr-panel">
+    <div class="ap-head">
+      <span class="ap-title">📋 Tabla de atributos</span>
+      <input id="ap-filter" type="text" placeholder="Filtrar en todas las columnas…" autocomplete="off"
+             oninput="onTablaFilter()">
+      <span id="ap-count"></span>
+      <button class="ap-btn" onclick="limpiarFiltrosTabla()">Limpiar filtros</button>
+      <span class="ap-hint">Clic en una fila para ubicarla en el mapa</span>
+      <button class="ap-btn ap-close" onclick="toggleTabla(false)" title="Cerrar">✕</button>
+    </div>
+    <div class="ap-body">
+      <table id="ap-table">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
 </div>
 
 <!-- ── Dashboard screen ── -->
