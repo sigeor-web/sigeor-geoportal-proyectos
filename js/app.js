@@ -57,9 +57,9 @@ const areaLayer = L.geoJSON(null, {
   onEachFeature: (f, lyr) => {
     const p = f.properties;
     lyr.bindPopup(
-      `<div class="pup-title">🗺 ${p.nombre || 'Área de servicio'}</div>
+      `<div class="pup-title">🗺 ${escHtml(p.nombre || 'Área de servicio')}</div>
        <table class="pup-table">
-         ${p.limites ? `<tr><td>Límites</td><td>${p.limites}</td></tr>` : ''}
+         ${p.limites ? `<tr><td>Límites</td><td>${escHtml(p.limites)}</td></tr>` : ''}
          ${p.area    ? `<tr><td>Área</td><td>${Number(p.area).toLocaleString()} km²</td></tr>` : ''}
        </table>`,
       { maxWidth: 320 }
@@ -145,13 +145,13 @@ const POPUP_ORDER = [
 ];
 
 function buildPopup(props, coords) {
-  const title = props.nombre ? `<div class="pup-title">${props.nombre}</div>` : '';
+  const title = props.nombre ? `<div class="pup-title">${escHtml(props.nombre)}</div>` : '';
   const rows = POPUP_ORDER
     .filter(({key}) => props[key] != null && props[key] !== '')
     .map(({key, label}) => {
       let val = props[key];
       if (key === 'pot_inst') val = `${val} kVA`;
-      return `<tr><td>${label}</td><td>${val}</td></tr>`;
+      return `<tr><td>${label}</td><td>${escHtml(val)}</td></tr>`;
     }).join('');
   let utmRow = '';
   if (coords) {
@@ -218,15 +218,15 @@ function onSearch(q) {
 
   selIdx = -1;
   if (searchResults.length === 0) {
-    drop.innerHTML = '<div class="sd-empty">Sin resultados para <strong>' + q + '</strong></div>';
+    drop.innerHTML = '<div class="sd-empty">Sin resultados para <strong>' + escHtml(q) + '</strong></div>';
   } else {
     drop.innerHTML = searchResults.map((r, i) => {
       const sinCoord = !r.geom || !r.geom.coordinates;
       return `
       <div class="sd-item" data-idx="${i}" onclick="selectResult(${i})"
            style="${sinCoord ? 'opacity:.6' : ''}">
-        <div class="sd-name">${r.codigo || '—'} &nbsp;<span style="font-weight:400;color:#555">${r.nombre || ''}</span></div>
-        <div class="sd-meta">${r.servicio || ''}${r.cod_trafo ? ' · T: ' + r.cod_trafo : ''}${r.serie ? ' · S/N: ' + r.serie : ''}${r.pot_inst != null ? ' · ' + r.pot_inst + ' kVA' : ''}${r.codi_alim ? ' · ' + r.codi_alim : ''}${sinCoord ? ' · <em>sin coords</em>' : ''}</div>
+        <div class="sd-name">${escHtml(r.codigo ?? '—')} &nbsp;<span style="font-weight:400;color:#555">${escHtml(r.nombre)}</span></div>
+        <div class="sd-meta">${escHtml(r.servicio)}${r.cod_trafo ? ' · T: ' + escHtml(r.cod_trafo) : ''}${r.serie ? ' · S/N: ' + escHtml(r.serie) : ''}${r.pot_inst != null ? ' · ' + escHtml(r.pot_inst) + ' kVA' : ''}${r.codi_alim ? ' · ' + escHtml(r.codi_alim) : ''}${sinCoord ? ' · <em>sin coords</em>' : ''}</div>
       </div>`;
     }).join('');
   }
@@ -593,7 +593,7 @@ function buildDashboard(rows) {
     document.querySelector('#tbl-alimentador tbody').innerHTML =
       alimSorted.map(([k,v],i) => `<tr>
         <td>${i+1}</td>
-        <td><span class="bar-mini" style="width:${Math.round(v/maxA*100)}px"></span>${k}</td>
+        <td><span class="bar-mini" style="width:${Math.round(v/maxA*100)}px"></span>${escHtml(k)}</td>
         <td>${v}</td>
       </tr>`).join('');
   } else {
@@ -608,7 +608,7 @@ function buildDashboard(rows) {
   document.querySelector('#tbl-fiscalizador tbody').innerHTML =
     fiscSorted.map(([k,v],i) => `<tr>
       <td>${i+1}</td>
-      <td><span class="bar-mini" style="width:${Math.round(v/maxF*100)}px"></span>${k||'(sin dato)'}</td>
+      <td><span class="bar-mini" style="width:${Math.round(v/maxF*100)}px"></span>${escHtml(k || '(sin dato)')}</td>
       <td>${v}</td>
     </tr>`).join('');
 }
