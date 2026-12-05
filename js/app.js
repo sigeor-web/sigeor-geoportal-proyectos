@@ -1,0 +1,531 @@
+// ── Config ──────────────────────────────────────────────────
+const SUPABASE_URL = 'https://vkegcorcdiuujtwwlrqd.supabase.co';
+const ANON_KEY     = 'sb_publishable_vtdZvw10DWikrZYPpCu2HQ_OGihcKO_';
+const CAMPOS = 'id_pro,geom,codigo,nombre,servicio,propietario,fiscalizador,proyectista,fecha_r,codi_alim,nom_alim,codi_sub,cod_trafo,pot_inst';
+const SKIP_FIELDS = ['geom','geometry','wkb_geometry','the_geom','shape','coord_x','coord_y'];
+const PAGE_SIZE = 1000; // Supabase devuelve como máximo 1000 filas por consulta (por defecto)
+
+// Descarga todas las filas de una tabla en páginas sucesivas.
+// Avanza según las filas recibidas y se detiene con una página vacía,
+// así funciona aunque el servidor tenga un límite menor a PAGE_SIZE.
+async function fetchAllPages(table, campos, orderBy) {
+  const all = [];
+  let offset = 0;
+  while (true) {
+    const url = `${SUPABASE_URL}/rest/v1/${table}?select=${campos}` +
+                `&order=${orderBy}.asc&limit=${PAGE_SIZE}&offset=${offset}`;
+    const res = await fetch(url, {
+      headers: { 'apikey': ANON_KEY, 'Authorization': `Bearer ${ANON_KEY}` }
+    });
+    if (!res.ok) throw new Error(`Supabase respondió ${res.status} (${table})`);
+    const page = await res.json();
+    if (!Array.isArray(page) || page.length === 0) break;
+    all.push(...page);
+    offset += page.length;
+    const loaderTxt = document.querySelector('#loader span');
+    if (table === 'proyectos' && loaderTxt) {
+      loaderTxt.textContent = `Cargando proyectos… ${all.length.toLocaleString()}`;
+    }
+  }
+  return all;
+}
+
+// ── State ────────────────────────────────────────────────────
+let allRows = [];
+let markerIndex = {};   // id_pro → leaflet layer
+let currentScreen = 'map';
+
+// ── Map setup ────────────────────────────────────────────────
+const map = L.map('map', { zoomControl: true }).setView([-1.8, -78.2], 7);
+const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© <a href="https://openstreetmap.org">OpenStreetMap</a>',
+  maxZoom: 19
+});
+const sat = L.tileLayer(
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  { attribution: '© Esri' }
+);
+osm.addTo(map);
+
+// ── Capa área de servicio ────────────────────────────────────
+const areaLayer = L.geoJSON(null, {
+  style: {
+    color: '#003d6b', weight: 2, opacity: .9,
+    fillColor: '#0077c8', fillOpacity: .08,
+    dashArray: '6 4'
+  },
+  onEachFeature: (f, lyr) => {
+    const p = f.properties;
+    lyr.bindPopup(
+      `<div class="pup-title">🗺 ${p.nombre || 'Área de servicio'}</div>
+       <table class="pup-table">
+         ${p.limites ? `<tr><td>Límites</td><td>${p.limites}</td></tr>` : ''}
+         ${p.area    ? `<tr><td>Área</td><td>${Number(p.area).toLocaleString()} km²</td></tr>` : ''}
+       </table>`,
+      { maxWidth: 320 }
+    );
+    lyr.on('mouseover', function(){ this.setStyle({ fillOpacity: .18 }); });
+    lyr.on('mouseout',  function(){ this.setStyle({ fillOpacity: .08 }); });
+  }
+});
+
+fetch(`${SUPABASE_URL}/rest/v1/area_Eor?select=id,geom,nombre,limites,area`, {
+  headers: { 'apikey': ANON_KEY, 'Authorization': `Bearer ${ANON_KEY}` }
+})
+.then(r => r.json())
+.then(rows => {
+  const geojson = {
+    type: 'FeatureCollection',
+    features: rows
+      .filter(r => r.geom && r.geom.coordinates)
+      .map(r => ({
+        type: 'Feature',
+        geometry: { type: r.geom.type, coordinates: r.geom.coordinates },
+        properties: Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'geom'))
+      }))
+  };
+  areaLayer.addData(geojson);
+  areaLayer.addTo(map);
+})
+.catch(e => console.warn('area_Eor no cargó:', e));
+
+// ── Control de capas ─────────────────────────────────────────
+L.control.layers(
+  { 'Mapa base': osm, 'Satélite': sat },
+  { 'Área de servicio': areaLayer },
+  { position: 'topright' }
+).addTo(map);
+
+const cluster = L.markerClusterGroup({ chunkedLoading: true, spiderfyOnMaxZoom: true });
+
+function circleStyle() {
+  return { radius: 6, fillColor: '#00a651', color: '#003d6b',
+           weight: 1.5, opacity: 1, fillOpacity: .85 };
+}
+
+// Conversión WGS84 → UTM zona 17S (Ecuador)
+function wgs84ToUtm17S(lng, lat) {
+  const a = 6378137, f = 1/298.257223563;
+  const b = a*(1-f), e2 = 1-(b*b)/(a*a), e = Math.sqrt(e2);
+  const k0 = 0.9996, lon0 = -81 * Math.PI/180; // zona 17, meridiano central
+  const phi = lat * Math.PI/180;
+  const lam = lng * Math.PI/180;
+  const N = a / Math.sqrt(1 - e2*Math.sin(phi)**2);
+  const T = Math.tan(phi)**2;
+  const C = (e2/(1-e2)) * Math.cos(phi)**2;
+  const A = Math.cos(phi)*(lam - lon0);
+  const e4 = e2*e2, e6 = e4*e2;
+  const M = a*((1 - e2/4 - 3*e4/64 - 5*e6/256)*phi
+    - (3*e2/8 + 3*e4/32 + 45*e6/1024)*Math.sin(2*phi)
+    + (15*e4/256 + 45*e6/1024)*Math.sin(4*phi)
+    - (35*e6/3072)*Math.sin(6*phi));
+  const x = k0*N*(A + (1-T+C)*A**3/6 + (5-18*T+T**2+72*C-58*(e2/(1-e2)))*A**5/120) + 500000;
+  const y0 = lat < 0 ? 10000000 : 0;
+  const y = k0*(M + N*Math.tan(phi)*(A**2/2 + (5-T+9*C+4*C**2)*A**4/24
+    + (61-58*T+T**2+600*C-330*(e2/(1-e2)))*A**6/720)) + y0;
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
+// Orden y etiquetas del popup de proyectos
+const POPUP_ORDER = [
+  { key: 'codigo',      label: 'Código'         },
+  { key: 'servicio',    label: 'Servicio'        },
+  { key: 'pot_inst',    label: 'Pot. Instalada'  },
+  { key: 'cod_trafo',   label: 'Cód. Transformador' },
+  { key: 'codi_sub',    label: 'Subestación'     },
+  { key: 'nom_alim',    label: 'Alimentador'     },
+  { key: 'fiscalizador',label: 'Fiscalizador'    },
+  { key: 'proyectista', label: 'Proyectista'     },
+];
+
+function buildPopup(props, coords) {
+  const title = props.nombre ? `<div class="pup-title">${props.nombre}</div>` : '';
+  const rows = POPUP_ORDER
+    .filter(({key}) => props[key] != null && props[key] !== '')
+    .map(({key, label}) => {
+      let val = props[key];
+      if (key === 'pot_inst') val = `${val} kVA`;
+      return `<tr><td>${label}</td><td>${val}</td></tr>`;
+    }).join('');
+  let utmRow = '';
+  if (coords) {
+    const utm = wgs84ToUtm17S(coords[0], coords[1]);
+    utmRow = `<tr><td>UTM Este</td><td>${utm.x.toLocaleString()}</td></tr>
+              <tr><td>UTM Norte</td><td>${utm.y.toLocaleString()}</td></tr>
+              <tr><td>Zona</td><td>17S</td></tr>`;
+  }
+  return `${title}<div style="max-height:220px;overflow-y:auto">
+    <table class="pup-table">${rows}${utmRow}</table></div>`;
+}
+
+// ── Screen switcher ──────────────────────────────────────────
+function showScreen(name) {
+  currentScreen = name;
+  document.querySelectorAll('.nav-tab').forEach((t,i) => {
+    t.classList.toggle('active', (i === 0 && name === 'map') || (i === 1 && name === 'dashboard'));
+  });
+  const mapEl  = document.getElementById('screen-map');
+  const dashEl = document.getElementById('screen-dashboard');
+  const mapDiv = document.getElementById('map');
+  if (name === 'map') {
+    dashEl.style.display = 'none';
+    mapEl.classList.add('active');
+    mapDiv.style.display = 'block';
+    map.invalidateSize();
+  } else {
+    mapEl.classList.remove('active');
+    mapDiv.style.display = 'none';
+    dashEl.style.display = 'block';
+    dashEl.style.display = 'block';
+  }
+  // hide search dropdown on switch
+  closeDrop();
+}
+
+// ── Search ───────────────────────────────────────────────────
+let searchResults = [];
+let selIdx = -1;
+
+function onSearch(q) {
+  q = q.trim();
+  const drop = document.getElementById('search-dropdown');
+  if (q.length < 2 || allRows.length === 0) { drop.style.display = 'none'; return; }
+
+  const lq = q.toLowerCase().replace(/\s+/g, ' ');
+  searchResults = allRows.filter(r => {
+    const cod  = String(r.codigo  || '').toLowerCase().trim();
+    const nom  = String(r.nombre  || '').toLowerCase().trim();
+    const srv  = String(r.servicio|| '').toLowerCase().trim();
+    const prop = String(r.propietario||'').toLowerCase().trim();
+    const id   = String(r.id_pro  || '');
+    return cod.includes(lq) || nom.includes(lq) ||
+           srv.includes(lq) || prop.includes(lq) || id === lq;
+  })
+  // primero los que coinciden por código exacto al inicio
+  .sort((a, b) => {
+    const ac = String(a.codigo||'').toLowerCase().startsWith(lq) ? 0 : 1;
+    const bc = String(b.codigo||'').toLowerCase().startsWith(lq) ? 0 : 1;
+    return ac - bc;
+  })
+  .slice(0, 15);
+
+  selIdx = -1;
+  if (searchResults.length === 0) {
+    drop.innerHTML = '<div class="sd-empty">Sin resultados para <strong>' + q + '</strong></div>';
+  } else {
+    drop.innerHTML = searchResults.map((r, i) => {
+      const sinCoord = !r.geom || !r.geom.coordinates;
+      return `
+      <div class="sd-item" data-idx="${i}" onclick="selectResult(${i})"
+           style="${sinCoord ? 'opacity:.6' : ''}">
+        <div class="sd-name">${r.codigo || '—'} &nbsp;<span style="font-weight:400;color:#555">${r.nombre || ''}</span></div>
+        <div class="sd-meta">${r.servicio || ''}${r.cod_trafo ? ' · T: ' + r.cod_trafo : ''}${r.pot_inst != null ? ' · ' + r.pot_inst + ' kVA' : ''}${r.codi_alim ? ' · ' + r.codi_alim : ''}${sinCoord ? ' · <em>sin coords</em>' : ''}</div>
+      </div>`;
+    }).join('');
+  }
+  drop.style.display = 'block';
+}
+
+function selectResult(i) {
+  const r = searchResults[i];
+  if (!r) return;
+  closeDrop();
+  document.getElementById('search-input').value = r.codigo || r.nombre || '';
+
+  if (currentScreen !== 'map') showScreen('map');
+
+  if (!r.geom || !r.geom.coordinates) {
+    const toast = document.getElementById('err-toast');
+    toast.style.background = '#e67e22';
+    toast.textContent = `"${r.codigo || r.nombre}" no tiene coordenadas registradas`;
+    toast.style.display = 'block';
+    setTimeout(() => { toast.style.display = 'none'; }, 3500);
+    return;
+  }
+
+  const latlng = L.latLng(r.geom.coordinates[1], r.geom.coordinates[0]);
+  const lyr = markerIndex[r.id_pro];
+  if (lyr) {
+    cluster.zoomToShowLayer(lyr, () => {
+      map.setView(latlng, 16);
+      lyr.openPopup();
+    });
+  } else {
+    map.setView(latlng, 16);
+  }
+}
+
+function searchKeydown(e) {
+  const drop = document.getElementById('search-dropdown');
+  const items = drop.querySelectorAll('.sd-item');
+  if (e.key === 'ArrowDown') {
+    selIdx = Math.min(selIdx + 1, items.length - 1);
+    highlightDrop(items);
+  } else if (e.key === 'ArrowUp') {
+    selIdx = Math.max(selIdx - 1, 0);
+    highlightDrop(items);
+  } else if (e.key === 'Enter' && selIdx >= 0) {
+    selectResult(selIdx);
+  } else if (e.key === 'Escape') {
+    closeDrop();
+  }
+}
+
+function highlightDrop(items) {
+  items.forEach((el, i) => el.style.background = i === selIdx ? '#e8f0ff' : '');
+  if (items[selIdx]) items[selIdx].scrollIntoView({ block: 'nearest' });
+}
+
+function closeDrop() {
+  document.getElementById('search-dropdown').style.display = 'none';
+}
+document.addEventListener('click', e => {
+  if (!document.getElementById('search-wrap').contains(e.target)) closeDrop();
+});
+
+// ── Dashboard builder ────────────────────────────────────────
+let chartsBuilt = false;
+let alimentadoresLookup = {}; // cod_alim → nombre completo
+let allRowsForDash = null;    // proyectos en espera si lookup aún no llegó
+let alimLookupDone = false;   // true cuando la consulta de alimentadores terminó (con o sin datos)
+
+// Construye el dashboard solo cuando ambas consultas terminaron
+function tryBuildDashboard() {
+  if (alimLookupDone && allRowsForDash) buildDashboard(allRowsForDash);
+}
+
+// Fetch tabla alimentadores para lookup de nombres
+fetchAllPages('alimentadores', 'cod_alim,alimentador', 'cod_alim')
+  .then(data => {
+    data.forEach(r => { if (r.cod_alim) alimentadoresLookup[r.cod_alim.trim()] = r.alimentador || r.cod_alim; });
+  })
+  .catch(e => console.warn('alimentadores no cargó:', e))
+  .finally(() => { alimLookupDone = true; tryBuildDashboard(); });
+
+function nombreAlim(r) {
+  const cod = (r.codi_alim || '').trim();
+  if (alimentadoresLookup[cod]) return alimentadoresLookup[cod];
+  return r.nom_alim ? `${cod} · ${r.nom_alim}` : (cod || '');
+}
+
+function buildDashboard(rows) {
+  if (chartsBuilt) return;
+  chartsBuilt = true;
+
+  const servicios    = groupBy(rows, 'servicio');
+  const proyectistas = groupBy(rows, 'proyectista');
+  const subestaciones= groupBy(rows, 'codi_sub');
+  const alimentadores= groupBy(rows, r => nombreAlim(r));
+  const anios        = groupBy(rows, r => {
+    if (!r.fecha_r) return '';
+    // formato D/M/YYYY o DD/MM/YYYY → tomar últimos 4 caracteres
+    const parts = r.fecha_r.trim().split('/');
+    if (parts.length === 3 && parts[2].length === 4) return parts[2];
+    // fallback: intentar slice(0,4) para formato YYYY-MM-DD
+    return r.fecha_r.slice(0,4);
+  });
+  const sinGeo       = rows.filter(r => !r.geom || !r.geom.coordinates).length;
+
+  // ── KPIs ────────────────────────────────────────────────────
+  const kpis = [
+    { label: 'Total proyectos',    val: rows.length.toLocaleString(),              sub: 'en la base',           color: '#00a651' },
+    { label: 'Proyectistas',       val: Object.keys(proyectistas).length,          sub: 'profesionales únicos', color: '#003d6b' },
+    { label: 'Subestaciones',      val: Object.keys(subestaciones).filter(Boolean).length, sub: 'con proyectos', color: '#0077c8' },
+    { label: 'Alimentadores',      val: Object.keys(alimentadores).filter(Boolean).length, sub: 'con proyectos', color: '#e67e22' },
+    { label: 'Servicios únicos',   val: Object.keys(servicios).length,             sub: 'tipos de servicio',    color: '#8e44ad' },
+    { label: 'Con georreferencia', val: (rows.length - sinGeo).toLocaleString(),   sub: `${sinGeo} sin coords`, color: '#27ae60' },
+  ];
+  document.getElementById('kpi-row').innerHTML = kpis.map(k => `
+    <div class="kpi-card" style="border-left-color:${k.color}">
+      <div class="kpi-label">${k.label}</div>
+      <div class="kpi-val">${k.val}</div>
+      <div class="kpi-sub">${k.sub}</div>
+    </div>`).join('');
+
+  // ── Chart: por servicio ──────────────────────────────────────
+  const srvSorted = Object.entries(servicios).sort((a,b) => b[1]-a[1]).slice(0,12);
+  new Chart(document.getElementById('chart-servicio'), {
+    type: 'bar',
+    data: {
+      labels: srvSorted.map(([k]) => k || 'Sin servicio'),
+      datasets: [{ label: 'Proyectos', data: srvSorted.map(([,v]) => v),
+        backgroundColor: '#00a651', borderRadius: 4 }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: { x: { ticks: { font: { size: 10 }, maxRotation: 45 } },
+                y: { beginAtZero: true, ticks: { precision: 0 } } }
+    }
+  });
+
+  // ── Chart: por año ───────────────────────────────────────────
+  const anioSorted = Object.entries(anios)
+    .filter(([k]) => /^\d{4}$/.test(k))
+    .sort(([a],[b]) => a.localeCompare(b));
+  new Chart(document.getElementById('chart-anio'), {
+    type: 'line',
+    data: {
+      labels: anioSorted.map(([k]) => k),
+      datasets: [{
+        label: 'Proyectos', data: anioSorted.map(([,v]) => v),
+        borderColor: '#003d6b', backgroundColor: 'rgba(0,61,107,.12)',
+        fill: true, tension: 0.3, pointRadius: 4, pointBackgroundColor: '#003d6b'
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+    }
+  });
+
+  // ── Chart: Top 10 Proyectistas (horizontal bar) ──────────────
+  const proySorted = Object.entries(proyectistas)
+    .filter(([k]) => k)
+    .sort((a,b) => b[1]-a[1]).slice(0,10);
+  new Chart(document.getElementById('chart-proyectista'), {
+    type: 'bar',
+    data: {
+      labels: proySorted.map(([k]) => k),
+      datasets: [{ label: 'Proyectos', data: proySorted.map(([,v]) => v),
+        backgroundColor: '#0077c8', borderRadius: 4 }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { beginAtZero: true, ticks: { precision: 0 } },
+        y: { ticks: { font: { size: 10 } } }
+      }
+    }
+  });
+
+  // ── Chart: Top 10 Subestaciones (horizontal bar) ─────────────
+  const subSorted = Object.entries(subestaciones)
+    .filter(([k]) => k)
+    .sort((a,b) => b[1]-a[1]).slice(0,10);
+  if (subSorted.length > 0) {
+    new Chart(document.getElementById('chart-subestacion'), {
+      type: 'bar',
+      data: {
+        labels: subSorted.map(([k]) => k),
+        datasets: [{ label: 'Proyectos', data: subSorted.map(([,v]) => v),
+          backgroundColor: '#e67e22', borderRadius: 4 }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { beginAtZero: true, ticks: { precision: 0 } },
+          y: { ticks: { font: { size: 10 } } }
+        }
+      }
+    });
+  } else {
+    document.getElementById('chart-subestacion').closest('.chart-card')
+      .querySelector('.chart-title').insertAdjacentHTML('afterend',
+        '<p style="color:#999;font-size:12px;margin-top:8px;">Campo "subestacion" no encontrado en los datos.</p>');
+  }
+
+  // ── Table: Top 20 Alimentadores ──────────────────────────────
+  const alimSorted = Object.entries(alimentadores)
+    .filter(([k]) => k)
+    .sort((a,b) => b[1]-a[1]).slice(0,20);
+  const maxA = alimSorted[0]?.[1] || 1;
+  if (alimSorted.length > 0) {
+    document.querySelector('#tbl-alimentador tbody').innerHTML =
+      alimSorted.map(([k,v],i) => `<tr>
+        <td>${i+1}</td>
+        <td><span class="bar-mini" style="width:${Math.round(v/maxA*100)}px"></span>${k}</td>
+        <td>${v}</td>
+      </tr>`).join('');
+  } else {
+    document.querySelector('#tbl-alimentador tbody').innerHTML =
+      '<tr><td colspan="3" style="text-align:center;color:#999;padding:14px">Campo "alimentador" no encontrado en los datos.</td></tr>';
+  }
+
+  // ── Table: Top 15 Fiscalizadores ─────────────────────────────
+  const fiscSorted = Object.entries(groupBy(rows,'fiscalizador'))
+    .filter(([k]) => k).sort((a,b) => b[1]-a[1]).slice(0,15);
+  const maxF = fiscSorted[0]?.[1] || 1;
+  document.querySelector('#tbl-fiscalizador tbody').innerHTML =
+    fiscSorted.map(([k,v],i) => `<tr>
+      <td>${i+1}</td>
+      <td><span class="bar-mini" style="width:${Math.round(v/maxF*100)}px"></span>${k||'(sin dato)'}</td>
+      <td>${v}</td>
+    </tr>`).join('');
+}
+
+function groupBy(rows, keyFn) {
+  const out = {};
+  rows.forEach(r => {
+    const k = typeof keyFn === 'function' ? keyFn(r) : (r[keyFn] || '');
+    out[k] = (out[k] || 0) + 1;
+  });
+  return out;
+}
+
+// ── Fetch & render ───────────────────────────────────────────
+const CAMPOS_BASE = 'id_pro,geom,codigo,nombre,servicio,propietario,fiscalizador,proyectista,fecha_r,codi_alim,nom_alim,codi_sub';
+
+function fetchProyectos(campos) {
+  return fetchAllPages('proyectos', campos, 'id_pro').catch(err => {
+    // Si falla con los campos opcionales, reintenta sin ellos
+    if (campos !== CAMPOS_BASE) {
+      console.warn(`Campos opcionales no disponibles (${err.message}), reintentando sin cod_trafo/pot_inst`);
+      return fetchProyectos(CAMPOS_BASE);
+    }
+    throw err;
+  });
+}
+
+fetchProyectos(CAMPOS)
+.then(rows => {
+  document.getElementById('loader').style.display = 'none';
+  allRows = rows;
+
+  const el = document.getElementById('count');
+  el.textContent = `${rows.length.toLocaleString()} proyectos`;
+  el.style.display = 'block';
+
+  // Build GeoJSON sin crs
+  const geojson = {
+    type: 'FeatureCollection',
+    features: rows
+      .filter(r => r.geom && r.geom.coordinates)
+      .map(r => ({
+        type: 'Feature',
+        geometry: { type: r.geom.type, coordinates: r.geom.coordinates },
+        properties: Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'geom'))
+      }))
+  };
+
+  const layer = L.geoJSON(geojson, {
+    pointToLayer: (f, ll) => {
+      const m = L.circleMarker(ll, circleStyle());
+      markerIndex[f.properties.id_pro] = m;
+      return m;
+    },
+    onEachFeature: (f, lyr) => {
+      if (f.properties) lyr.bindPopup(buildPopup(f.properties, f.geometry && f.geometry.coordinates), { maxWidth: 300 });
+    }
+  });
+
+  cluster.addLayer(layer);
+  map.addLayer(cluster);
+  if (rows.length > 0) map.fitBounds(cluster.getBounds(), { padding: [40, 40] });
+
+  // Build dashboard — esperar lookup de alimentadores si aún no llegó
+  allRowsForDash = rows;
+  tryBuildDashboard();
+})
+.catch(err => {
+  document.getElementById('loader').style.display = 'none';
+  const toast = document.getElementById('err-toast');
+  toast.textContent = `Error: ${err.message}`;
+  toast.style.display = 'block';
+  console.error(err);
+});
