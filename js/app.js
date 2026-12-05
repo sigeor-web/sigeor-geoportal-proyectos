@@ -96,7 +96,12 @@ L.control.layers(
   { position: 'topright' }
 ).addTo(map);
 
-const cluster = L.markerClusterGroup({ chunkedLoading: true, spiderfyOnMaxZoom: true });
+const cluster = L.markerClusterGroup({
+  chunkedLoading: true, spiderfyOnMaxZoom: true,
+  // Mantener los puntos aunque queden fuera de la vista: si el popup obliga a
+  // desplazar el mapa (pantallas pequeñas), el punto no se quita y el popup no se cierra.
+  removeOutsideVisibleBounds: false
+});
 
 function circleStyle() {
   return { radius: 6, fillColor: '#00a651', color: '#003d6b',
@@ -155,7 +160,7 @@ function buildPopup(props, coords) {
               <tr><td>UTM Norte</td><td>${utm.y.toLocaleString()}</td></tr>
               <tr><td>Zona</td><td>17S</td></tr>`;
   }
-  return `${title}<div style="max-height:220px;overflow-y:auto">
+  return `${title}<div class="pup-scroll">
     <table class="pup-table">${rows}${utmRow}</table></div>`;
 }
 
