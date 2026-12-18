@@ -239,3 +239,43 @@ body.tabla-abierta #map { bottom: var(--ap-h); }
   #ap-filter { width: 100%; }
   .ap-hint { display: none; }
 }
+
+/* ═══ Administración ═══ */
+#btn-admin.admin-on{background:#00a651;color:#fff}
+#admin-menu{display:none;position:fixed;top:52px;z-index:1150;background:#fff;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.3);width:218px;overflow:hidden}
+#admin-menu .am-user{padding:8px 12px;font-size:12px;color:#555;background:#f3f6f9;word-break:break-all}
+#admin-menu button{display:block;width:100%;text-align:left;padding:10px 12px;border:0;background:#fff;font-size:14px;cursor:pointer}
+#admin-menu button:hover{background:#e8f2fb}
+.adm-overlay{display:none;position:fixed;inset:0;z-index:3000;background:rgba(0,30,55,.55);align-items:center;justify-content:center;padding:12px}
+.adm-overlay.open{display:flex}
+body.admin-picking .adm-overlay,body.admin-picking #attr-panel{display:none}
+body.admin-picking #map{cursor:crosshair}
+.adm-modal{background:#fff;border-radius:10px;width:min(720px,100%);max-height:94vh;display:flex;flex-direction:column;padding:16px 18px;box-shadow:0 10px 40px rgba(0,0,0,.4)}
+.adm-modal-sm{width:min(400px,100%)}
+.adm-modal h2{margin:0 0 8px;font-size:18px;color:#003d6b}
+.adm-p{margin:0 0 10px;font-size:14px;color:#444}
+.adm-body{overflow:auto;flex:1;padding-right:4px}
+.adm-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+.adm-sec{grid-column:1/-1;font-weight:700;color:#0077c8;border-bottom:1px solid #dde6ee;margin-top:6px;padding-bottom:2px;font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+.adm-field.full{grid-column:1/-1}
+.adm-modal label{display:block;font-size:12px;color:#444;margin:6px 0 2px}
+.adm-field label{margin-top:0}
+.adm-modal input,.adm-modal select,.adm-modal textarea{width:100%;box-sizing:border-box;padding:7px 8px;border:1px solid #b9c6d2;border-radius:6px;font-size:14px;font-family:inherit}
+.adm-modal .req{color:#c0392b}
+.adm-hint{font-size:11px;color:#b9770e;min-height:0}
+.adm-coordbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.adm-coordbar .adm-hint{color:#666;flex:1;min-width:160px}
+.adm-err{color:#c0392b;font-size:13px;min-height:18px;margin-top:6px}
+.adm-actions{display:flex;gap:8px;margin-top:8px;align-items:center}
+.adm-spacer{flex:1}
+.adm-btn{padding:8px 14px;border:1px solid #b9c6d2;background:#f3f6f9;border-radius:6px;cursor:pointer;font-size:14px;width:auto!important}
+.adm-primary{background:#00a651;border-color:#00a651;color:#fff}
+.adm-danger{background:#c0392b;border-color:#c0392b;color:#fff}
+.adm-btn:disabled{opacity:.6;cursor:wait}
+.pup-admin{display:flex;gap:6px;margin-top:8px}
+.pup-admin button{flex:1;padding:6px;border:1px solid #b9c6d2;border-radius:6px;background:#f3f6f9;cursor:pointer;font-size:13px}
+.pup-admin .pa-del{color:#c0392b}
+#adm-pick-banner{display:none;position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:3100;background:#003d6b;color:#fff;padding:8px 14px;border-radius:20px;font-size:14px;box-shadow:0 4px 14px rgba(0,0,0,.4)}
+body.admin-picking #adm-pick-banner{display:block}
+#err-toast{z-index:3200}
+@media(max-width:600px){.adm-grid{grid-template-columns:1fr}}
