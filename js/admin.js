@@ -207,6 +207,7 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (adminPicking) { adminCancelarPick(); return; }
+  if (admEl('adm-coords').classList.contains('open')) { adminCerrarModal('adm-coords'); return; }
   if (admEl('adm-confirm').classList.contains('open')) { adminCerrarModal('adm-confirm'); return; }
   if (admEl('adm-form').classList.contains('open')) { adminCerrarForm(); return; }
   if (admEl('adm-login').classList.contains('open')) adminCerrarModal('adm-login');
@@ -492,6 +493,56 @@ async function adminNuevo() {
   admEl('admin-menu').style.display = 'none';
   adminEditId = null;
   await adminAbrirForm('➕ Nuevo proyecto', null);
+}
+
+// ── Nuevo proyecto escribiendo las coordenadas ───────────────────
+function adminAbrirCoords() {
+  if (!adminOk) return abrirAdmin();
+  admEl('admin-menu').style.display = 'none';
+  admEl('ac-err').textContent = '';
+  admEl('ac-a').value = '';
+  admEl('ac-b').value = '';
+  adminCambiarFmtCoords();
+  adminAbrirModal('adm-coords');
+  setTimeout(() => admEl('ac-a').focus(), 50);
+}
+
+function adminCambiarFmtCoords() {
+  const utm = admEl('ac-fmt').value === 'utm';
+  admEl('ac-la').textContent = utm ? 'UTM Este (X)' : 'Latitud (ej. -3.3164)';
+  admEl('ac-lb').textContent = utm ? 'UTM Norte (Y)' : 'Longitud (ej. -79.9586)';
+  admEl('ac-a').placeholder = utm ? 'ej. 615692' : 'ej. -3.3164';
+  admEl('ac-b').placeholder = utm ? 'ej. 9633376' : 'ej. -79.9586';
+}
+
+async function adminEnviarCoords(ev) {
+  ev.preventDefault();
+  const err = admEl('ac-err');
+  err.textContent = '';
+  const a = Number(admEl('ac-a').value.trim().replace(',', '.'));
+  const b = Number(admEl('ac-b').value.trim().replace(',', '.'));
+  if (!isFinite(a) || !isFinite(b)) { err.textContent = 'Ingresa números válidos.'; return; }
+  let x, y;
+  if (admEl('ac-fmt').value === 'utm') {
+    x = Math.round(a); y = Math.round(b);
+  } else {
+    if (a < -90 || a > 90 || b < -180 || b > 180) { err.textContent = 'Latitud o longitud fuera de rango.'; return; }
+    const u = wgs84ToUtm17S(b, a);   // (lng, lat)
+    x = u.x; y = u.y;
+  }
+  if (x < 100000 || x > 900000 || y < 9000000 || y > 10200000) {
+    err.textContent = 'Coordenadas fuera de rango para la zona 17S (Este 100 000–900 000, Norte 9 000 000–10 200 000).';
+    return;
+  }
+  adminCerrarModal('adm-coords');
+  if (currentScreen !== 'map') showScreen('map');
+  const p = utm17SToWgs84(x, y);
+  map.setView([p.lat, p.lng], Math.max(map.getZoom(), 17));
+  adminEditId = null;
+  await adminAbrirForm('➕ Nuevo proyecto', null);
+  admEl('f-ux').value = x;
+  admEl('f-uy').value = y;
+  adminMarcarPunto(p.lat, p.lng);
 }
 
 async function adminEditar(id) {

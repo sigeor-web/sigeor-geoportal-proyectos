@@ -127,6 +127,7 @@
 <div id="admin-menu">
   <div class="am-user">Sesión: <span id="am-email"></span></div>
   <button type="button" onclick="adminNuevo()">➕ Nuevo proyecto</button>
+  <button type="button" onclick="adminAbrirCoords()">📌 Nuevo por coordenadas</button>
   <button type="button" onclick="adminRecargar()">🔄 Recargar datos</button>
   <button type="button" onclick="adminCerrarSesion()">🚪 Cerrar sesión</button>
 </div>
@@ -157,6 +158,26 @@
       <span class="adm-spacer"></span>
       <button type="button" class="adm-btn" onclick="adminCerrarForm()">Cancelar</button>
       <button type="submit" class="adm-btn adm-primary" id="adm-save-btn">Guardar</button>
+    </div>
+  </form>
+</div>
+
+<div class="adm-overlay" id="adm-coords">
+  <form class="adm-modal adm-modal-sm" onsubmit="adminEnviarCoords(event)">
+    <h2>📌 Nuevo proyecto por coordenadas</h2>
+    <label for="ac-fmt">Formato</label>
+    <select id="ac-fmt" onchange="adminCambiarFmtCoords()">
+      <option value="utm">UTM zona 17S (WGS84)</option>
+      <option value="geo">Geográficas (latitud, longitud decimales)</option>
+    </select>
+    <label for="ac-a" id="ac-la">UTM Este (X)</label>
+    <input id="ac-a" type="text" inputmode="decimal" autocomplete="off" required>
+    <label for="ac-b" id="ac-lb">UTM Norte (Y)</label>
+    <input id="ac-b" type="text" inputmode="decimal" autocomplete="off" required>
+    <div class="adm-err" id="ac-err"></div>
+    <div class="adm-actions">
+      <button type="button" class="adm-btn" onclick="adminCerrarModal('adm-coords')">Cancelar</button>
+      <button type="submit" class="adm-btn adm-primary">Ubicar y continuar</button>
     </div>
   </form>
 </div>
