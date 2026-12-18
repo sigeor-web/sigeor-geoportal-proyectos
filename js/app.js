@@ -160,8 +160,10 @@ function buildPopup(props, coords) {
               <tr><td>UTM Norte</td><td>${utm.y.toLocaleString()}</td></tr>
               <tr><td>Zona</td><td>17S</td></tr>`;
   }
+  // Botones Editar/Eliminar: solo aparecen con una sesión de administrador (js/admin.js)
+  const adm = (typeof adminPopupHtml === 'function') ? adminPopupHtml(props.id_pro) : '';
   return `${title}<div class="pup-scroll">
-    <table class="pup-table">${rows}${utmRow}</table></div>`;
+    <table class="pup-table">${rows}${utmRow}</table></div>${adm}`;
 }
 
 // ── Screen switcher ──────────────────────────────────────────
@@ -462,9 +464,13 @@ function nombreAlim(r) {
   return r.nom_alim ? `${cod} · ${r.nom_alim}` : (cod || '');
 }
 
-function buildDashboard(rows) {
-  if (chartsBuilt) return;
+const DASH_CHARTS = ['chart-servicio', 'chart-anio', 'chart-proyectista', 'chart-subestacion'];
+
+function buildDashboard(rows, force) {
+  if (chartsBuilt && !force) return;
   chartsBuilt = true;
+  // Al reconstruir (tras crear, editar o eliminar) se destruyen los gráficos anteriores
+  DASH_CHARTS.forEach(id => { const c = Chart.getChart(id); if (c) c.destroy(); });
 
   const servicios    = groupBy(rows, 'servicio');
   const proyectistas = groupBy(rows, 'proyectista');
@@ -636,14 +642,16 @@ function fetchProyectos(campos) {
   });
 }
 
-fetchProyectos(CAMPOS)
-.then(rows => {
-  document.getElementById('loader').style.display = 'none';
+// Dibuja (o vuelve a dibujar) los proyectos en el mapa, la tabla y el dashboard.
+function renderProyectos(rows, { ajustarVista = false } = {}) {
   allRows = rows;
 
   const el = document.getElementById('count');
   el.textContent = `${rows.length.toLocaleString()} proyectos`;
   el.style.display = 'block';
+
+  cluster.clearLayers();
+  markerIndex = {};
 
   // Build GeoJSON sin crs
   const geojson = {
@@ -664,17 +672,38 @@ fetchProyectos(CAMPOS)
       return m;
     },
     onEachFeature: (f, lyr) => {
-      if (f.properties) lyr.bindPopup(buildPopup(f.properties, f.geometry && f.geometry.coordinates), { maxWidth: 300 });
+      // El contenido se arma al abrir el popup, así refleja si hay sesión de administrador
+      if (f.properties) lyr.bindPopup(() => buildPopup(f.properties, f.geometry && f.geometry.coordinates), { maxWidth: 300 });
     }
   });
 
   cluster.addLayer(layer);
-  map.addLayer(cluster);
-  if (rows.length > 0) map.fitBounds(cluster.getBounds(), { padding: [40, 40] });
+  if (!map.hasLayer(cluster)) map.addLayer(cluster);
+  if (ajustarVista && rows.length > 0) map.fitBounds(cluster.getBounds(), { padding: [40, 40] });
 
-  // Build dashboard — esperar lookup de alimentadores si aún no llegó
+  if (tablaAbierta) renderTabla();
+
+  // Dashboard: se construye cuando llegaron proyectos y alimentadores; si ya existe, se reconstruye
   allRowsForDash = rows;
-  tryBuildDashboard();
+  if (chartsBuilt) buildDashboard(rows, true); else tryBuildDashboard();
+}
+
+// Sincroniza en memoria un cambio hecho desde Administración y redibuja todo
+function actualizarProyectosLocal({ upsert, eliminarId } = {}) {
+  let rows = allRows.slice();
+  if (eliminarId != null) rows = rows.filter(r => r.id_pro !== eliminarId);
+  if (upsert) {
+    const i = rows.findIndex(r => r.id_pro === upsert.id_pro);
+    if (i >= 0) rows[i] = upsert; else rows.push(upsert);
+    rows.sort((a, b) => a.id_pro - b.id_pro);
+  }
+  renderProyectos(rows);
+}
+
+fetchProyectos(CAMPOS)
+.then(rows => {
+  document.getElementById('loader').style.display = 'none';
+  renderProyectos(rows, { ajustarVista: true });
 })
 .catch(err => {
   document.getElementById('loader').style.display = 'none';

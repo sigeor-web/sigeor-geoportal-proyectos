@@ -1,0 +1,689 @@
+// ════════════════════════════════════════════════════════════════
+// Administración del geoportal — CRUD de proyectos (solo administradores)
+//
+// SEGURIDAD: este archivo es público (GitHub Pages), así que ocultar el botón
+// no protege nada por sí solo. Quien realmente decide quién puede escribir es
+// la base de datos: las políticas RLS de Supabase solo permiten insertar,
+// modificar o eliminar en `proyectos` a los usuarios registrados en la tabla
+// `public.administradores`. Aquí solo se inicia sesión (Supabase Auth) y se
+// arma la interfaz; si alguien no autorizado intentara escribir, Supabase lo
+// rechaza.
+// ════════════════════════════════════════════════════════════════
+'use strict';
+
+const ADMIN_SESSION_KEY = 'sigeor_admin_session';
+let adminSession = null;     // { access_token, refresh_token, expires_at, email }
+let adminOk = false;         // sesión válida Y usuario registrado como administrador
+let adminEditId = null;      // id_pro del proyecto en edición (null = proyecto nuevo)
+let adminEliminarId = null;  // id_pro pendiente de confirmar eliminación
+let adminOriginal = null;    // valores originales del formulario (solo se envía lo que cambió)
+let adminAlims = [];         // alimentadores [{ cod_alim, alimentador, codi_sub }]
+let adminAlimsListos = false;
+let adminPicking = false;    // esperando un clic en el mapa para tomar la ubicación
+let adminPuntoLyr = null;    // marcador de vista previa de la ubicación
+let adminToastTimer = null;
+
+const admEl = id => document.getElementById(id);
+
+// ── Conversión UTM zona 17S (WGS84) → longitud / latitud ─────────
+// (la conversión inversa, lon/lat → UTM, es wgs84ToUtm17S en app.js)
+function utm17SToWgs84(x, y) {
+  const a = 6378137, f = 1 / 298.257223563, k0 = 0.9996;
+  const e2 = f * (2 - f), ep2 = e2 / (1 - e2);
+  const lon0 = -81 * Math.PI / 180;
+  const xx = x - 500000;
+  const M = (y - 10000000) / k0;                       // hemisferio sur
+  const mu = M / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256));
+  const e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
+  const phi1 = mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * Math.sin(2 * mu)
+    + (21 * e1 ** 2 / 16 - 55 * e1 ** 4 / 32) * Math.sin(4 * mu)
+    + (151 * e1 ** 3 / 96) * Math.sin(6 * mu)
+    + (1097 * e1 ** 4 / 512) * Math.sin(8 * mu);
+  const s1 = Math.sin(phi1), c1 = Math.cos(phi1), t1 = Math.tan(phi1);
+  const N1 = a / Math.sqrt(1 - e2 * s1 * s1);
+  const T1 = t1 * t1;
+  const C1 = ep2 * c1 * c1;
+  const R1 = a * (1 - e2) / Math.pow(1 - e2 * s1 * s1, 1.5);
+  const D = xx / (N1 * k0);
+  const lat = phi1 - (N1 * t1 / R1) * (D * D / 2
+    - (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * ep2) * D ** 4 / 24
+    + (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * ep2 - 3 * C1 * C1) * D ** 6 / 720);
+  const lng = lon0 + (D - (1 + 2 * T1 + C1) * D ** 3 / 6
+    + (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * ep2 + 24 * T1 * T1) * D ** 5 / 120) / c1;
+  return { lng: lng * 180 / Math.PI, lat: lat * 180 / Math.PI };
+}
+
+// ── Avisos ───────────────────────────────────────────────────────
+function adminToast(msg, tipo) {
+  const t = admEl('err-toast');
+  t.style.background = tipo === 'err' ? '#c0392b' : tipo === 'info' ? '#003d6b' : '#27ae60';
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(adminToastTimer);
+  adminToastTimer = setTimeout(() => { t.style.display = 'none'; t.style.background = ''; }, tipo === 'err' ? 6000 : 3500);
+}
+
+// ── Sesión (Supabase Auth) ───────────────────────────────────────
+function adminHeaders(token, extra) {
+  return Object.assign({ 'apikey': ANON_KEY, 'Authorization': `Bearer ${token}` }, extra || {});
+}
+
+async function adminAuthRequest(grant, body) {
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=${grant}`, {
+    method: 'POST',
+    headers: { 'apikey': ANON_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const e = new Error(data.error_description || data.msg || data.message || `Error ${res.status}`);
+    e.status = res.status;
+    throw e;
+  }
+  return data;
+}
+
+function adminGuardarSesion(data, emailAlt) {
+  adminSession = {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_at: data.expires_at || (Math.floor(Date.now() / 1000) + (data.expires_in || 3600)),
+    email: (data.user && data.user.email) || emailAlt || ''
+  };
+  try { localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(adminSession)); } catch (e) {}
+}
+
+function adminBorrarSesion() {
+  adminSession = null;
+  adminOk = false;
+  try { localStorage.removeItem(ADMIN_SESSION_KEY); } catch (e) {}
+}
+
+// Devuelve un token vigente; si está por vencer lo renueva con el refresh_token
+async function adminToken() {
+  if (!adminSession) throw new Error('Sesión no iniciada.');
+  if (adminSession.expires_at - Math.floor(Date.now() / 1000) < 60) {
+    try {
+      const data = await adminAuthRequest('refresh_token', { refresh_token: adminSession.refresh_token });
+      adminGuardarSesion(data, adminSession.email);
+    } catch (e) {
+      adminCerrarSesion(true);
+      throw new Error('La sesión expiró. Vuelve a ingresar.');
+    }
+  }
+  return adminSession.access_token;
+}
+
+// ¿El usuario de la sesión está registrado en public.administradores?
+async function adminVerificarRol() {
+  const token = await adminToken();
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/es_admin`, {
+    method: 'POST',
+    headers: adminHeaders(token, { 'Content-Type': 'application/json' }),
+    body: '{}'
+  });
+  if (!res.ok) return false;
+  return (await res.json()) === true;
+}
+
+async function adminEnviarLogin(ev) {
+  ev.preventDefault();
+  const email = admEl('adm-email').value.trim();
+  const passEl = admEl('adm-pass');
+  const err = admEl('adm-login-err');
+  const btn = admEl('adm-login-btn');
+  err.textContent = '';
+  btn.disabled = true;
+  btn.textContent = 'Ingresando…';
+  try {
+    const data = await adminAuthRequest('password', { email, password: passEl.value });
+    adminGuardarSesion(data, email);
+    const ok = await adminVerificarRol();
+    if (!ok) {
+      adminCerrarSesion(true);
+      throw new Error('Tu usuario no está autorizado como administrador.');
+    }
+    adminOk = true;
+    passEl.value = '';
+    adminCerrarModal('adm-login');
+    adminActualizarUI();
+    adminToast('Sesión de administrador iniciada', 'ok');
+  } catch (e) {
+    err.textContent = e.status === 400 ? 'Correo o contraseña incorrectos.' : e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Ingresar';
+  }
+}
+
+function adminCerrarSesion(silencioso) {
+  const token = adminSession && adminSession.access_token;
+  // scope=local: cierra solo esta sesión (no las de otros dispositivos del mismo usuario)
+  if (token) fetch(`${SUPABASE_URL}/auth/v1/logout?scope=local`, { method: 'POST', headers: adminHeaders(token) }).catch(() => {});
+  adminBorrarSesion();
+  adminCerrarModal('adm-confirm');
+  adminCerrarForm();
+  adminActualizarUI();
+  if (silencioso !== true) adminToast('Sesión cerrada', 'info');
+}
+
+// ── Interfaz: botón, menú y modales ──────────────────────────────
+function adminAbrirModal(id) { admEl(id).classList.add('open'); }
+function adminCerrarModal(id) { admEl(id).classList.remove('open'); }
+
+function abrirAdmin() {
+  if (!adminOk) {
+    adminAbrirModal('adm-login');
+    setTimeout(() => admEl('adm-email').focus(), 50);
+    return;
+  }
+  const m = admEl('admin-menu');
+  if (m.style.display === 'block') { m.style.display = 'none'; return; }
+  const r = admEl('btn-admin').getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 226)) + 'px';
+  m.style.display = 'block';
+}
+
+function adminActualizarUI() {
+  const b = admEl('btn-admin');
+  b.classList.toggle('admin-on', adminOk);
+  b.querySelector('.admin-ico').textContent = adminOk ? '🔓' : '🔐';
+  b.title = adminOk ? 'Administración — sesión iniciada' : 'Administración (solo usuarios autorizados)';
+  document.body.classList.toggle('admin-activo', adminOk);
+  admEl('am-email').textContent = adminSession ? adminSession.email : '';
+  if (!adminOk) admEl('admin-menu').style.display = 'none';
+  const hint = document.querySelector('.ap-hint');
+  if (hint) hint.textContent = adminOk ? 'Clic: ubicar en el mapa · Doble clic: editar' : 'Clic en una fila para ubicarla en el mapa';
+  map.closePopup(); // los popups se arman al abrirlos: así se muestran (u ocultan) los botones
+}
+
+document.addEventListener('click', e => {
+  const m = admEl('admin-menu');
+  if (m.style.display === 'block' && !m.contains(e.target) && !admEl('btn-admin').contains(e.target)) {
+    m.style.display = 'none';
+  }
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (adminPicking) { adminCancelarPick(); return; }
+  if (admEl('adm-confirm').classList.contains('open')) { adminCerrarModal('adm-confirm'); return; }
+  if (admEl('adm-form').classList.contains('open')) { adminCerrarForm(); return; }
+  if (admEl('adm-login').classList.contains('open')) adminCerrarModal('adm-login');
+});
+
+// Botones Editar / Eliminar dentro del popup de cada proyecto (los usa buildPopup en app.js)
+function adminPopupHtml(id) {
+  if (!adminOk || id == null) return '';
+  const n = Number(id);
+  return `<div class="pup-admin">` +
+    `<button type="button" onclick="adminEditar(${n})">✏️ Editar</button>` +
+    `<button type="button" class="pa-del" onclick="adminPedirEliminar(${n})">🗑 Eliminar</button></div>`;
+}
+
+// ── Formulario ───────────────────────────────────────────────────
+const ADMIN_MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO',
+                     'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+
+// tipo: text | int | num | date | select | area · req: obligatorio · lista: sugerencias
+const ADMIN_FORM = [
+  { sec: 'Proyecto' },
+  { k: 'codigo',       label: 'Código del proyecto', tipo: 'int', req: true },
+  { k: 'nombre',       label: 'Nombre del proyecto', tipo: 'text', req: true, full: true },
+  { k: 'servicio',     label: 'Servicio', tipo: 'select', opciones: ['Monofasico', 'Trifasico'] },
+  { k: 'propietario',  label: 'Propietario', tipo: 'text' },
+  { k: 'fiscalizador', label: 'Fiscalizador', tipo: 'text', lista: true },
+  { k: 'proyectista',  label: 'Proyectista', tipo: 'text', lista: true },
+  { k: 'fecha_r',      label: 'Fecha (fecha_r)', tipo: 'date' },
+  { k: 'fecha_i',      label: 'Fecha de ingreso (fecha_i)', tipo: 'date' },
+  { k: 'reporte',      label: 'Reporte (mes)', tipo: 'text' },
+  { sec: 'Transformador' },
+  { k: 'cod_trafo',    label: 'Cód. transformador', tipo: 'text' },
+  { k: 'serie',        label: 'N° de serie', tipo: 'text' },
+  { k: 'marca',        label: 'Marca', tipo: 'text' },
+  { k: 'pot_inst',     label: 'Potencia instalada (kVA)', tipo: 'num' },
+  { k: 'cantidad',     label: 'Cantidad', tipo: 'int' },
+  { sec: 'Red eléctrica' },
+  { k: 'codi_alim',    label: 'Cód. alimentador', tipo: 'text', lista: 'alim' },
+  { k: 'nom_alim',     label: 'Alimentador', tipo: 'text' },
+  { k: 'codi_sub',     label: 'Cód. subestación', tipo: 'text' },
+  { sec: 'Ubicación' },
+  { k: 'prov',         label: 'Provincia (cód.)', tipo: 'text' },
+  { k: 'cant',         label: 'Cantón (cód.)', tipo: 'text' },
+  { k: 'parr',         label: 'Parroquia', tipo: 'text' },
+  { coords: true },
+  { sec: 'Observaciones' },
+  { k: 'observaciones', label: 'Observaciones', tipo: 'area', full: true },
+];
+
+function adminConstruirForm() {
+  const body = admEl('adm-form-body');
+  if (body.dataset.listo) return;
+  let html = '<div class="adm-grid">';
+  for (const c of ADMIN_FORM) {
+    if (c.sec) { html += `<div class="adm-sec">${c.sec}</div>`; continue; }
+    if (c.coords) {
+      html += `<div class="adm-field"><label for="f-ux">UTM Este (X)</label>` +
+                `<input id="f-ux" type="text" inputmode="decimal" autocomplete="off" placeholder="ej. 615692"></div>` +
+              `<div class="adm-field"><label for="f-uy">UTM Norte (Y)</label>` +
+                `<input id="f-uy" type="text" inputmode="decimal" autocomplete="off" placeholder="ej. 9633376"></div>` +
+              `<div class="adm-field full adm-coordbar">` +
+                `<button type="button" class="adm-btn" onclick="adminTomarDelMapa()">📍 Tomar ubicación del mapa</button>` +
+                `<span class="adm-hint" id="h-coords">WGS84 · zona 17S. Déjalas vacías si el proyecto no tiene ubicación.</span></div>`;
+      continue;
+    }
+    const id = 'f-' + c.k;
+    let input;
+    if (c.tipo === 'select') {
+      input = `<select id="${id}"><option value=""></option>${c.opciones.map(o => `<option>${o}</option>`).join('')}</select>`;
+    } else if (c.tipo === 'area') {
+      input = `<textarea id="${id}" rows="2"></textarea>`;
+    } else if (c.tipo === 'date') {
+      input = `<input id="${id}" type="date">`;
+    } else if (c.tipo === 'int') {
+      input = `<input id="${id}" type="text" inputmode="numeric" autocomplete="off">`;
+    } else if (c.tipo === 'num') {
+      input = `<input id="${id}" type="text" inputmode="decimal" autocomplete="off">`;
+    } else {
+      const lst = c.lista === 'alim' ? ' list="dl-alim"' : c.lista ? ` list="dl-${c.k}"` : '';
+      input = `<input id="${id}" type="text" autocomplete="off"${lst}>`;
+    }
+    html += `<div class="adm-field${c.full ? ' full' : ''}"><label for="${id}">${c.label}` +
+            `${c.req ? ' <span class="req">*</span>' : ''}</label>${input}<div class="adm-hint" id="h-${c.k}"></div></div>`;
+  }
+  html += '</div><datalist id="dl-fiscalizador"></datalist><datalist id="dl-proyectista"></datalist><datalist id="dl-alim"></datalist>';
+  body.innerHTML = html;
+  body.dataset.listo = '1';
+
+  admEl('f-codigo').addEventListener('input', adminValidarCodigo);
+  admEl('f-codi_alim').addEventListener('input', adminAutocompletarAlim);
+  admEl('f-fecha_r').addEventListener('change', adminAutoReporte);
+  ['f-ux', 'f-uy'].forEach(id => admEl(id).addEventListener('change', adminVistaPreviaCoords));
+}
+
+async function adminCargarAlims() {
+  if (adminAlimsListos) return;
+  try {
+    adminAlims = await fetchAllPages('alimentadores', 'cod_alim,alimentador,codi_sub', 'cod_alim');
+    adminAlimsListos = true;
+  } catch (e) {
+    console.warn('alimentadores no cargó (sin autocompletado):', e);
+  }
+}
+
+function adminLlenarListas() {
+  const uniq = k => [...new Set(allRows.map(r => r[k]).filter(Boolean))]
+    .sort((a, b) => String(a).localeCompare(String(b), 'es'));
+  const opts = arr => arr.map(v => `<option value="${escHtml(v)}"></option>`).join('');
+  admEl('dl-fiscalizador').innerHTML = opts(uniq('fiscalizador'));
+  admEl('dl-proyectista').innerHTML = opts(uniq('proyectista'));
+  admEl('dl-alim').innerHTML = adminAlims
+    .map(a => `<option value="${escHtml(a.cod_alim)}">${escHtml(a.alimentador)}</option>`).join('');
+}
+
+// Fechas: el campo guarda texto. Los registros nuevos usan AAAA-MM-DD; los antiguos pueden venir como D/M/AAAA.
+function adminFechaISO(v) {
+  if (v == null || v === '') return '';
+  const s = String(v).trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m && +m[2] >= 1 && +m[2] <= 12 && +m[1] >= 1 && +m[1] <= 31) {
+    return `${m[3]}-${String(m[2]).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`;
+  }
+  return ''; // formato desconocido: el campo queda vacío y, si no se toca, el valor original se conserva
+}
+
+function adminLeerValor(c) {
+  const t = admEl('f-' + c.k).value.trim();
+  if (t === '') return { v: null };
+  if (c.tipo === 'int') {
+    if (!/^-?\d+$/.test(t)) return { err: `${c.label}: debe ser un número entero.` };
+    return { v: parseInt(t, 10) };
+  }
+  if (c.tipo === 'num') {
+    const n = Number(t.replace(',', '.'));
+    if (!isFinite(n)) return { err: `${c.label}: número no válido.` };
+    return { v: n };
+  }
+  return { v: t };
+}
+
+function adminLeerCoords() {
+  const sx = admEl('f-ux').value.trim().replace(',', '.');
+  const sy = admEl('f-uy').value.trim().replace(',', '.');
+  if (sx === '' && sy === '') return { x: null, y: null };
+  if (sx === '' || sy === '') return { err: 'Completa UTM Este y UTM Norte (o deja ambos vacíos).' };
+  const x = Math.round(Number(sx)), y = Math.round(Number(sy));
+  if (!isFinite(x) || !isFinite(y)) return { err: 'Las coordenadas UTM deben ser números.' };
+  if (x < 100000 || x > 900000 || y < 9000000 || y > 10200000) {
+    return { err: 'Coordenadas fuera de rango para la zona 17S (Este 100 000–900 000, Norte 9 000 000–10 200 000).' };
+  }
+  return { x, y };
+}
+
+function adminValidarCodigo() {
+  const h = admEl('h-codigo');
+  h.textContent = '';
+  const t = admEl('f-codigo').value.trim();
+  if (!/^\d+$/.test(t)) return;
+  const n = parseInt(t, 10);
+  const dup = allRows.find(r => r.codigo === n && r.id_pro !== adminEditId);
+  if (dup) h.textContent = `⚠ Ya existe un proyecto con este código (ID ${dup.id_pro}: ${dup.nombre || 'sin nombre'}).`;
+}
+
+function adminAutocompletarAlim() {
+  const h = admEl('h-codi_alim');
+  h.textContent = '';
+  const cod = admEl('f-codi_alim').value.trim();
+  if (!cod) return;
+  const a = adminAlims.find(x => x.cod_alim && x.cod_alim.trim() === cod);
+  if (!a) { h.textContent = adminAlims.length ? 'Código no encontrado en la tabla de alimentadores.' : ''; return; }
+  admEl('f-nom_alim').value = a.alimentador || '';
+  if (a.codi_sub) admEl('f-codi_sub').value = a.codi_sub;
+  h.textContent = '✔ ' + (a.alimentador || '');
+}
+
+function adminAutoReporte() {
+  const f = admEl('f-fecha_r').value; // AAAA-MM-DD
+  const rep = admEl('f-reporte');
+  if (!f) return;
+  if (rep.value.trim() !== '' && rep.dataset.auto !== rep.value) return; // lo escribió el usuario
+  const mes = ADMIN_MESES[parseInt(f.slice(5, 7), 10) - 1];
+  if (mes) { rep.value = mes; rep.dataset.auto = mes; }
+}
+
+// Vista previa de la ubicación en el mapa
+function adminMarcarPunto(lat, lng) {
+  if (adminPuntoLyr) { map.removeLayer(adminPuntoLyr); adminPuntoLyr = null; }
+  if (lat == null) return;
+  adminPuntoLyr = L.circleMarker([lat, lng], {
+    radius: 10, color: '#d35400', weight: 3, fillColor: '#f1c40f', fillOpacity: .9
+  }).addTo(map);
+}
+
+function adminVistaPreviaCoords() {
+  const c = adminLeerCoords();
+  if (c.err || c.x === null) { adminMarcarPunto(null); return; }
+  const p = utm17SToWgs84(c.x, c.y);
+  adminMarcarPunto(p.lat, p.lng);
+}
+
+function adminTomarDelMapa() {
+  if (currentScreen !== 'map') showScreen('map');
+  adminPicking = true;
+  document.body.classList.add('admin-picking');
+  map.on('click', adminAlClicMapa);
+}
+
+function adminAlClicMapa(e) {
+  map.off('click', adminAlClicMapa);
+  const u = wgs84ToUtm17S(e.latlng.lng, e.latlng.lat);
+  admEl('f-ux').value = u.x;
+  admEl('f-uy').value = u.y;
+  adminMarcarPunto(e.latlng.lat, e.latlng.lng);
+  adminFinPick();
+}
+
+function adminCancelarPick() {
+  map.off('click', adminAlClicMapa);
+  adminFinPick();
+}
+
+function adminFinPick() {
+  adminPicking = false;
+  document.body.classList.remove('admin-picking');
+}
+
+// Abre el formulario (rec = registro completo para editar, o null para uno nuevo)
+async function adminAbrirForm(titulo, rec) {
+  adminConstruirForm();
+  await adminCargarAlims();
+  adminLlenarListas();
+  admEl('adm-form-title').textContent = titulo;
+  admEl('adm-form-el').reset();
+  admEl('adm-form-err').textContent = '';
+  ADMIN_FORM.forEach(c => { if (c.k) admEl('h-' + c.k).textContent = ''; });
+  admEl('f-reporte').dataset.auto = '';
+  admEl('adm-del-btn').style.display = adminEditId == null ? 'none' : '';
+
+  adminOriginal = {};
+  for (const c of ADMIN_FORM) {
+    if (!c.k) continue;
+    const el = admEl('f-' + c.k);
+    let val = rec ? rec[c.k] : null;
+    if (c.tipo === 'date') val = adminFechaISO(val);
+    if (val == null) val = '';
+    if (c.tipo === 'select' && val !== '' && ![...el.options].some(o => o.value === String(val))) {
+      el.add(new Option(String(val), String(val)));  // valor histórico que no está en la lista
+    }
+    el.value = String(val);
+    adminOriginal[c.k] = adminLeerValor(c).v;
+  }
+
+  // Coordenadas: se muestran las del punto del mapa (geom) en UTM
+  admEl('f-ux').value = '';
+  admEl('f-uy').value = '';
+  adminOriginal.ux = null;
+  adminOriginal.uy = null;
+  adminMarcarPunto(null);
+  if (rec && rec.geom && rec.geom.coordinates) {
+    const [lng, lat] = rec.geom.coordinates;
+    const u = wgs84ToUtm17S(lng, lat);
+    admEl('f-ux').value = u.x;
+    admEl('f-uy').value = u.y;
+    adminOriginal.ux = u.x;
+    adminOriginal.uy = u.y;
+    adminMarcarPunto(lat, lng);
+  }
+  adminValidarCodigo();
+  adminAbrirModal('adm-form');
+  admEl('f-codigo').focus();
+}
+
+function adminCerrarForm() {
+  adminCerrarModal('adm-form');
+  adminMarcarPunto(null);
+  adminEditId = null;
+}
+
+async function adminNuevo() {
+  if (!adminOk) return abrirAdmin();
+  admEl('admin-menu').style.display = 'none';
+  adminEditId = null;
+  await adminAbrirForm('➕ Nuevo proyecto', null);
+}
+
+async function adminEditar(id) {
+  if (!adminOk) return;
+  map.closePopup();
+  adminEditId = Number(id);
+  try {
+    // El mapa solo carga algunas columnas: se trae el registro completo para editarlo
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/proyectos?id_pro=eq.${Number(id)}&select=*`, {
+      headers: adminHeaders(ANON_KEY)
+    });
+    const rows = await adminLeerRespuesta(res);
+    if (!rows.length) throw new Error('El proyecto ya no existe.');
+    await adminAbrirForm(`✏️ Editar proyecto (ID ${id})`, rows[0]);
+  } catch (e) {
+    adminEditId = null;
+    adminToast(e.message, 'err');
+  }
+}
+
+// ── Operaciones contra Supabase ──────────────────────────────────
+async function adminLeerRespuesta(res) {
+  if (res.ok) return res.status === 204 ? [] : await res.json();
+  let d = {};
+  try { d = await res.json(); } catch (e) {}
+  if (res.status === 401) throw new Error('La sesión no es válida o expiró. Cierra sesión y vuelve a ingresar.');
+  if (res.status === 403 || d.code === '42501') throw new Error('Sin permiso: tu usuario no está autorizado como administrador.');
+  throw new Error(d.message || `Error ${res.status}`);
+}
+
+// id_pro lo asigna la base automáticamente (columna autonumérica): nunca se envía
+async function adminInsertar(payload) {
+  const token = await adminToken();
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/proyectos?select=${CAMPOS}`, {
+    method: 'POST',
+    headers: adminHeaders(token, { 'Content-Type': 'application/json', 'Prefer': 'return=representation' }),
+    body: JSON.stringify(payload)
+  });
+  const data = await adminLeerRespuesta(res);
+  if (!data.length) throw new Error('El servidor no devolvió el proyecto creado.');
+  return data[0];
+}
+
+async function adminActualizar(id, payload) {
+  const token = await adminToken();
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/proyectos?id_pro=eq.${Number(id)}&select=${CAMPOS}`, {
+    method: 'PATCH',
+    headers: adminHeaders(token, { 'Content-Type': 'application/json', 'Prefer': 'return=representation' }),
+    body: JSON.stringify(payload)
+  });
+  const data = await adminLeerRespuesta(res);
+  if (!data.length) throw new Error('No se actualizó ningún registro (no existe o no tienes permiso).');
+  return data[0];
+}
+
+async function adminGuardar(ev) {
+  ev.preventDefault();
+  const err = admEl('adm-form-err');
+  const btn = admEl('adm-save-btn');
+  err.textContent = '';
+  if (!adminOk) { err.textContent = 'Inicia sesión como administrador.'; return; }
+
+  // 1) Leer y validar
+  const valores = {};
+  const errores = [];
+  for (const c of ADMIN_FORM) {
+    if (!c.k) continue;
+    const r = adminLeerValor(c);
+    if (r.err) { errores.push(r.err); continue; }
+    if (c.req && r.v === null) errores.push(`${c.label}: es obligatorio.`);
+    valores[c.k] = r.v;
+  }
+  const coords = adminLeerCoords();
+  if (coords.err) errores.push(coords.err);
+  if (errores.length) { err.textContent = errores[0]; return; }
+
+  // 2) Armar lo que se envía (en edición, solo lo que cambió)
+  const nuevo = adminEditId == null;
+  const payload = {};
+  for (const c of ADMIN_FORM) {
+    if (!c.k) continue;
+    const v = valores[c.k];
+    if (nuevo ? v !== null : v !== adminOriginal[c.k]) payload[c.k] = v;
+  }
+  const cambioCoords = nuevo ? coords.x !== null
+                             : (coords.x !== adminOriginal.ux || coords.y !== adminOriginal.uy);
+  if (cambioCoords) {
+    if (coords.x === null) {
+      Object.assign(payload, { geom: null, lon: null, lat: null, coord_x: null, coord_y: null });
+    } else {
+      const { lng, lat } = utm17SToWgs84(coords.x, coords.y);
+      Object.assign(payload, {
+        geom: `SRID=4326;POINT(${lng.toFixed(10)} ${lat.toFixed(10)})`,
+        lon: lng, lat: lat, coord_x: coords.x, coord_y: coords.y
+      });
+    }
+  }
+  if (!nuevo && Object.keys(payload).length === 0) { err.textContent = 'No hay cambios para guardar.'; return; }
+
+  // 3) Enviar
+  btn.disabled = true;
+  btn.textContent = 'Guardando…';
+  try {
+    const fila = nuevo ? await adminInsertar(payload) : await adminActualizar(adminEditId, payload);
+    adminCerrarForm();
+    actualizarProyectosLocal({ upsert: fila });
+    adminToast(nuevo ? `Proyecto creado (ID ${fila.id_pro})` : 'Cambios guardados', 'ok');
+    if (fila.geom && fila.geom.coordinates) ubicarProyecto(fila);
+  } catch (e) {
+    err.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Guardar';
+  }
+}
+
+// ── Eliminar ─────────────────────────────────────────────────────
+function adminEliminarDesdeForm() { adminPedirEliminar(adminEditId); }
+
+function adminPedirEliminar(id) {
+  if (!adminOk || id == null) return;
+  map.closePopup();
+  const r = allRows.find(x => x.id_pro === Number(id));
+  adminEliminarId = Number(id);
+  admEl('adm-confirm-txt').innerHTML =
+    `¿Eliminar definitivamente el proyecto <strong>${escHtml(r ? (r.codigo ?? r.id_pro) : id)}</strong>` +
+    `${r && r.nombre ? ' — ' + escHtml(r.nombre) : ''}?<br><small>Esta acción no se puede deshacer.</small>`;
+  admEl('adm-confirm-err').textContent = '';
+  adminAbrirModal('adm-confirm');
+}
+
+async function adminEliminarConfirmado() {
+  const id = adminEliminarId;
+  const err = admEl('adm-confirm-err');
+  const btn = admEl('adm-confirm-btn');
+  if (id == null) return;
+  err.textContent = '';
+  btn.disabled = true;
+  try {
+    const token = await adminToken();
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/proyectos?id_pro=eq.${id}&select=id_pro`, {
+      method: 'DELETE',
+      headers: adminHeaders(token, { 'Prefer': 'return=representation' })
+    });
+    const data = await adminLeerRespuesta(res);
+    if (!data.length) throw new Error('No se eliminó ningún registro (no existe o no tienes permiso).');
+    adminCerrarModal('adm-confirm');
+    adminCerrarForm();
+    adminEliminarId = null;
+    actualizarProyectosLocal({ eliminarId: id });
+    adminToast('Proyecto eliminado', 'ok');
+  } catch (e) {
+    err.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Vuelve a leer todos los proyectos desde la base (por ejemplo, tras cargar datos desde QGIS)
+async function adminRecargar() {
+  admEl('admin-menu').style.display = 'none';
+  adminToast('Recargando datos…', 'info');
+  try {
+    const rows = await fetchProyectos(CAMPOS);
+    renderProyectos(rows);
+    adminToast(`Datos actualizados (${rows.length.toLocaleString()} proyectos)`, 'ok');
+  } catch (e) {
+    adminToast('No se pudo recargar: ' + e.message, 'err');
+  }
+}
+
+// ── Tabla de atributos: doble clic en una fila = editar ──────────
+document.querySelector('#ap-table tbody').addEventListener('dblclick', e => {
+  if (!adminOk) return;
+  const tr = e.target.closest('tr[data-i]');
+  if (!tr) return;
+  const r = tablaFiltrada[+tr.dataset.i];
+  if (r) adminEditar(r.id_pro);
+});
+
+// ── Restaurar la sesión guardada en este navegador ───────────────
+(async function adminRestaurar() {
+  try {
+    const s = localStorage.getItem(ADMIN_SESSION_KEY);
+    if (!s) return;
+    adminSession = JSON.parse(s);
+  } catch (e) { adminSession = null; return; }
+  try {
+    adminOk = await adminVerificarRol();
+    if (!adminOk) adminBorrarSesion();
+  } catch (e) {
+    adminOk = false; // sin red: se conserva la sesión pero no se activan las herramientas
+  }
+  adminActualizarUI();
+})();

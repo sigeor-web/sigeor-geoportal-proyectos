@@ -31,6 +31,7 @@
     <button class="nav-tab active" data-screen="map" onclick="showScreen('map')" title="Mapa">🗺 <span class="tab-txt">Mapa</span></button>
     <button class="nav-tab" data-screen="dashboard" onclick="showScreen('dashboard')" title="Dashboard">📊 <span class="tab-txt">Dashboard</span></button>
     <button class="nav-tab" id="btn-tabla" onclick="toggleTabla()" title="Mostrar/ocultar la tabla de atributos">📋 <span class="tab-txt">Tabla</span></button>
+    <button class="nav-tab" id="btn-admin" onclick="abrirAdmin()" title="Administración (solo usuarios autorizados)"><span class="admin-ico">🔐</span> <span class="tab-txt">Administración</span></button>
   </div>
 
   <div id="search-wrap">
@@ -122,6 +123,60 @@
 
 <div id="err-toast"></div>
 
+<!-- ═══ Administración ═══ -->
+<div id="admin-menu">
+  <div class="am-user">Sesión: <span id="am-email"></span></div>
+  <button type="button" onclick="adminNuevo()">➕ Nuevo proyecto</button>
+  <button type="button" onclick="adminRecargar()">🔄 Recargar datos</button>
+  <button type="button" onclick="adminCerrarSesion()">🚪 Cerrar sesión</button>
+</div>
+
+<div class="adm-overlay" id="adm-login">
+  <form class="adm-modal adm-modal-sm" onsubmit="adminEnviarLogin(event)">
+    <h2>🔐 Administración</h2>
+    <p class="adm-p">Acceso solo para usuarios autorizados.</p>
+    <label for="adm-email">Correo</label>
+    <input id="adm-email" type="email" autocomplete="username" required>
+    <label for="adm-pass">Contraseña</label>
+    <input id="adm-pass" type="password" autocomplete="current-password" required>
+    <div class="adm-err" id="adm-login-err"></div>
+    <div class="adm-actions">
+      <button type="button" class="adm-btn" onclick="adminCerrarModal('adm-login')">Cancelar</button>
+      <button type="submit" class="adm-btn adm-primary" id="adm-login-btn">Ingresar</button>
+    </div>
+  </form>
+</div>
+
+<div class="adm-overlay" id="adm-form">
+  <form class="adm-modal" id="adm-form-el" onsubmit="adminGuardar(event)">
+    <h2 id="adm-form-title">Proyecto</h2>
+    <div class="adm-body" id="adm-form-body"></div>
+    <div class="adm-err" id="adm-form-err"></div>
+    <div class="adm-actions">
+      <button type="button" class="adm-btn adm-danger" id="adm-del-btn" onclick="adminEliminarDesdeForm()">🗑 Eliminar</button>
+      <span class="adm-spacer"></span>
+      <button type="button" class="adm-btn" onclick="adminCerrarForm()">Cancelar</button>
+      <button type="submit" class="adm-btn adm-primary" id="adm-save-btn">Guardar</button>
+    </div>
+  </form>
+</div>
+
+<div class="adm-overlay" id="adm-confirm">
+  <div class="adm-modal adm-modal-sm">
+    <h2>Confirmar eliminación</h2>
+    <p class="adm-p" id="adm-confirm-txt"></p>
+    <div class="adm-err" id="adm-confirm-err"></div>
+    <div class="adm-actions">
+      <button type="button" class="adm-btn" onclick="adminCerrarModal('adm-confirm')">Cancelar</button>
+      <button type="button" class="adm-btn adm-danger" id="adm-confirm-btn" onclick="adminEliminarConfirmado()">Eliminar</button>
+    </div>
+  </div>
+</div>
+<div id="adm-pick-banner">📍 Haz clic en el mapa para fijar la ubicación · Esc para cancelar</div>
+
+
+
 <script src="js/app.js"></script>
+<script src="js/admin.js"></script>
 </body>
 </html>
