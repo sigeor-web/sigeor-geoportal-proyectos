@@ -248,7 +248,7 @@ body.tabla-abierta #map { bottom: var(--ap-h); }
 #admin-menu button:hover{background:#e8f2fb}
 .adm-overlay{display:none;position:fixed;inset:0;z-index:3000;background:rgba(0,30,55,.55);align-items:center;justify-content:center;padding:12px}
 .adm-overlay.open{display:flex}
-body.admin-picking .adm-overlay,body.admin-picking #attr-panel{display:none}
+body.admin-picking .adm-overlay:not(#adm-form),body.admin-picking #attr-panel{display:none}
 body.admin-picking #map{cursor:crosshair}
 .adm-modal{background:#fff;border-radius:10px;width:min(720px,100%);max-height:94vh;display:flex;flex-direction:column;padding:16px 18px;box-shadow:0 10px 40px rgba(0,0,0,.4)}
 .adm-modal-sm{width:min(400px,100%)}
@@ -279,3 +279,22 @@ body.admin-picking #map{cursor:crosshair}
 body.admin-picking #adm-pick-banner{display:block}
 #err-toast{z-index:3200}
 @media(max-width:600px){.adm-grid{grid-template-columns:1fr}}
+
+/* Formulario de proyecto como panel lateral izquierdo (el mapa queda visible y usable) */
+#adm-form.adm-overlay{inset:52px auto 0 0;width:min(430px,100%);padding:0;background:transparent;align-items:stretch;justify-content:flex-start;pointer-events:none}
+#adm-form .adm-modal{width:100%;max-height:none;height:100%;border-radius:0 12px 12px 0;pointer-events:auto;box-shadow:4px 0 24px rgba(0,0,0,.35)}
+@media(max-width:700px){
+  #adm-form.adm-overlay{inset:auto 0 0 0;width:100%;height:58vh}
+  #adm-form .adm-modal{border-radius:14px 14px 0 0;box-shadow:0 -4px 24px rgba(0,0,0,.35)}
+}
+.adm-hint.warn{color:#8a5a00;background:#fff4d6;border:1px solid #f0c36d;border-radius:5px;padding:3px 6px;margin-top:3px;font-size:12px}
+.adm-warn-input{border-color:#e0a100!important;background:#fffbea}
+/* Pin de ubicación con destello */
+.adm-pin-wrap{background:none;border:0}
+.adm-pin{position:relative;width:34px;height:44px}
+.adm-pin-ico{position:absolute;left:3px;top:2px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.45));animation:admCae .45s ease-out}
+.adm-pulse{position:absolute;left:17px;top:42px;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:rgba(214,48,49,.55);animation:admPulso 1.6s ease-out infinite}
+.adm-pulse.d2{animation-delay:.8s}
+@keyframes admPulso{0%{transform:scale(.4);opacity:.9}100%{transform:scale(5);opacity:0}}
+@keyframes admCae{0%{transform:translateY(-26px);opacity:0}70%{transform:translateY(3px);opacity:1}100%{transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.adm-pulse,.adm-pin-ico{animation:none}}
