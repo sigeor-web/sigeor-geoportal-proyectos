@@ -297,6 +297,9 @@ function adminConstruirForm() {
   body.dataset.listo = '1';
 
   admEl('f-codigo').addEventListener('input', adminValidarCodigo);
+  admEl('f-codigo').addEventListener('change', () => adminValidarDup('codigo', true));
+  admEl('f-cod_trafo').addEventListener('input', adminValidarTrafo);
+  admEl('f-cod_trafo').addEventListener('change', () => adminValidarDup('cod_trafo', true));
   admEl('f-codi_alim').addEventListener('input', adminAutocompletarAlim);
   admEl('f-fecha_r').addEventListener('change', adminAutoReporte);
   ['f-ux', 'f-uy'].forEach(id => admEl(id).addEventListener('change', adminVistaPreviaCoords));
@@ -363,15 +366,63 @@ function adminLeerCoords() {
   return { x, y };
 }
 
-function adminValidarCodigo() {
-  const h = admEl('h-codigo');
-  h.textContent = '';
-  const t = admEl('f-codigo').value.trim();
-  if (!/^\d+$/.test(t)) return;
-  const n = parseInt(t, 10);
-  const dup = allRows.find(r => r.codigo === n && r.id_pro !== adminEditId);
-  if (dup) h.textContent = `⚠ Ya existe un proyecto con este código (ID ${dup.id_pro}: ${dup.nombre || 'sin nombre'}).`;
+// ── Advertencia de duplicados (código de proyecto y código de transformador) ──
+let adminDupAck = false;           // el usuario ya vio la advertencia y confirma guardar igual
+const adminDupSeq = { codigo: 0, cod_trafo: 0 };
+const adminDupActivo = { codigo: false, cod_trafo: false };
+
+function adminNormTrafo(v) { return String(v == null ? '' : v).trim().toUpperCase(); }
+
+function adminMostrarDup(k, matches, etiqueta) {
+  const h = admEl('h-' + k), inp = admEl('f-' + k);
+  const hay = matches.length > 0;
+  adminDupActivo[k] = hay;
+  inp.classList.toggle('adm-warn-input', hay);
+  h.classList.toggle('warn', hay);
+  if (!hay) { h.textContent = ''; return; }
+  const lista = matches.slice(0, 3).map(r =>
+    `ID ${r.id_pro}${r.codigo != null ? ' · cód. ' + r.codigo : ''}${r.nombre ? ' · ' + r.nombre : ''}`).join(' | ');
+  h.textContent = `⚠ ${etiqueta} ya está registrado en ${matches.length === 1 ? '1 proyecto' : matches.length + ' proyectos'}: ${lista}${matches.length > 3 ? ' …' : ''}`;
 }
+
+function adminDupLocal(k, valor) {
+  return k === 'codigo'
+    ? allRows.filter(r => r.codigo === valor && r.id_pro !== adminEditId)
+    : allRows.filter(r => adminNormTrafo(r.cod_trafo) === valor && r.id_pro !== adminEditId);
+}
+
+// Consulta a la base (por si otra persona cargó datos después de abrir el geoportal)
+async function adminDupRemoto(k, valor) {
+  const q = k === 'codigo'
+    ? `codigo=eq.${valor}`
+    : `cod_trafo=ilike.${encodeURIComponent(valor)}`;   // coincidencia sin distinguir mayúsculas; se afina abajo
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/proyectos?${q}&select=id_pro,codigo,nombre,cod_trafo&limit=10`, {
+    headers: { 'apikey': ANON_KEY, 'Authorization': `Bearer ${ANON_KEY}` }
+  });
+  if (!res.ok) throw new Error('sin respuesta');
+  const rows = await res.json();
+  return rows.filter(r => r.id_pro !== adminEditId &&
+    (k === 'codigo' || adminNormTrafo(r.cod_trafo) === valor));
+}
+
+function adminValidarDup(k, remoto) {
+  const etiqueta = k === 'codigo' ? 'Este código de proyecto' : 'Este código de transformador';
+  const raw = admEl('f-' + k).value.trim();
+  const seq = ++adminDupSeq[k];
+  adminDupAck = false;
+  let valor = null;
+  if (k === 'codigo') { if (/^\d+$/.test(raw)) valor = parseInt(raw, 10); }
+  else if (raw) valor = adminNormTrafo(raw);
+  if (valor === null) { adminMostrarDup(k, [], etiqueta); return; }
+  adminMostrarDup(k, adminDupLocal(k, valor), etiqueta);
+  if (!remoto) return;
+  adminDupRemoto(k, valor).then(m => {
+    if (seq === adminDupSeq[k]) adminMostrarDup(k, m, etiqueta);
+  }).catch(() => {});
+}
+
+function adminValidarCodigo() { adminValidarDup('codigo', false); }
+function adminValidarTrafo() { adminValidarDup('cod_trafo', false); }
 
 function adminAutocompletarAlim() {
   const h = admEl('h-codi_alim');
@@ -394,20 +445,54 @@ function adminAutoReporte() {
   if (mes) { rep.value = mes; rep.dataset.auto = mes; }
 }
 
-// Vista previa de la ubicación en el mapa
-function adminMarcarPunto(lat, lng) {
+// Vista previa de la ubicación en el mapa: pin con destello (arrastrable)
+const ADMIN_PIN_SVG = '<svg viewBox="0 0 28 40" width="28" height="40" aria-hidden="true">' +
+  '<path d="M14 1C6.8 1 1 6.8 1 14c0 9.6 13 25 13 25s13-15.4 13-25C27 6.8 21.2 1 14 1z" fill="#d63031" stroke="#fff" stroke-width="2"/>' +
+  '<circle cx="14" cy="14" r="5" fill="#fff"/></svg>';
+
+// Centra el punto en la parte del mapa que NO tapa el panel del formulario
+function adminCentrar(lat, lng, zoomMin) {
+  if (zoomMin && map.getZoom() < zoomMin) map.setView([lat, lng], zoomMin, { animate: false });
+  const size = map.getSize();
+  const pan = admEl('adm-form');
+  let cx = size.x / 2, cy = size.y / 2;
+  if (pan.classList.contains('open')) {
+    const r = pan.getBoundingClientRect(), m = map.getContainer().getBoundingClientRect();
+    if (r.width < m.width * 0.9) {                       // panel a la izquierda
+      const libre = size.x - (r.right - m.left);
+      cx = (r.right - m.left) + libre / 2;
+    } else {                                             // panel abajo (teléfono)
+      cy = Math.max(0, r.top - m.top) / 2;
+    }
+  }
+  const pt = map.latLngToContainerPoint([lat, lng]);
+  map.panBy([pt.x - cx, pt.y - cy], { animate: true, duration: 0.4 });
+}
+
+function adminMarcarPunto(lat, lng, opts) {
   if (adminPuntoLyr) { map.removeLayer(adminPuntoLyr); adminPuntoLyr = null; }
   if (lat == null) return;
-  adminPuntoLyr = L.circleMarker([lat, lng], {
-    radius: 10, color: '#d35400', weight: 3, fillColor: '#f1c40f', fillOpacity: .9
-  }).addTo(map);
+  const icon = L.divIcon({
+    className: 'adm-pin-wrap',
+    html: '<div class="adm-pin"><span class="adm-pulse"></span><span class="adm-pulse d2"></span>' +
+          '<span class="adm-pin-ico">' + ADMIN_PIN_SVG + '</span></div>',
+    iconSize: [34, 44], iconAnchor: [17, 44]
+  });
+  adminPuntoLyr = L.marker([lat, lng], { icon, draggable: true, zIndexOffset: 2000, keyboard: false, title: 'Arrastra para ajustar la ubicación' }).addTo(map);
+  adminPuntoLyr.on('dragend', () => {
+    const q = adminPuntoLyr.getLatLng();
+    const u = wgs84ToUtm17S(q.lng, q.lat);
+    admEl('f-ux').value = u.x;
+    admEl('f-uy').value = u.y;
+  });
+  if (opts && opts.centrar) adminCentrar(lat, lng, 16);
 }
 
 function adminVistaPreviaCoords() {
   const c = adminLeerCoords();
   if (c.err || c.x === null) { adminMarcarPunto(null); return; }
   const p = utm17SToWgs84(c.x, c.y);
-  adminMarcarPunto(p.lat, p.lng);
+  adminMarcarPunto(p.lat, p.lng, { centrar: true });
 }
 
 function adminTomarDelMapa() {
@@ -478,7 +563,9 @@ async function adminAbrirForm(titulo, rec) {
     adminMarcarPunto(lat, lng);
   }
   adminValidarCodigo();
+  adminValidarTrafo();
   adminAbrirModal('adm-form');
+  if (adminPuntoLyr) { const q = adminPuntoLyr.getLatLng(); adminCentrar(q.lat, q.lng, 16); }
   admEl('f-codigo').focus();
 }
 
@@ -542,7 +629,7 @@ async function adminEnviarCoords(ev) {
   await adminAbrirForm('➕ Nuevo proyecto', null);
   admEl('f-ux').value = x;
   admEl('f-uy').value = y;
-  adminMarcarPunto(p.lat, p.lng);
+  adminMarcarPunto(p.lat, p.lng, { centrar: true });
 }
 
 async function adminEditar(id) {
@@ -618,6 +705,11 @@ async function adminGuardar(ev) {
   const coords = adminLeerCoords();
   if (coords.err) errores.push(coords.err);
   if (errores.length) { err.textContent = errores[0]; return; }
+  if ((adminDupActivo.codigo || adminDupActivo.cod_trafo) && !adminDupAck) {
+    adminDupAck = true;
+    err.textContent = '⚠ Hay códigos repetidos (revisa las advertencias en amarillo). Si es correcto, pulsa Guardar otra vez para confirmar.';
+    return;
+  }
 
   // 2) Armar lo que se envía (en edición, solo lo que cambió)
   const nuevo = adminEditId == null;
