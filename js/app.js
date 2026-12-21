@@ -89,10 +89,60 @@ fetch(`${SUPABASE_URL}/rest/v1/area_Eor?select=id,geom,nombre,limites,area`, {
 })
 .catch(e => console.warn('area_Eor no cargó:', e));
 
+// ── Capa límite parroquial (oculta por defecto; se descarga al activarla) ──
+const limiteLayer = L.geoJSON(null, {
+  style: { color: '#c0392b', weight: 1.6, opacity: .9, fillColor: '#c0392b', fillOpacity: .02 },
+  onEachFeature: (f, lyr) => {
+    const p = f.properties || {};
+    lyr.on('click', e => {
+      // Mientras se elige una ubicación en Administración, el clic debe ir solo al mapa
+      if (document.body.classList.contains('admin-picking')) return;
+      L.popup({ maxWidth: 300 }).setLatLng(e.latlng).setContent(
+        `<div class="pup-title">📍 ${escHtml(p.parroquia || 'Parroquia')}</div>
+         <table class="pup-table">
+           <tr><td>Cantón</td><td>${escHtml(p.canton || '')}</td></tr>
+           <tr><td>Provincia</td><td>${escHtml(p.provincia || '')}</td></tr>
+           ${p.codigo_dpa ? `<tr><td>Código DPA</td><td>${escHtml(p.codigo_dpa)}</td></tr>` : ''}
+         </table>`).openOn(map);
+    });
+    lyr.on('mouseover', function(){ this.setStyle({ fillOpacity: .15 }); });
+    lyr.on('mouseout',  function(){ this.setStyle({ fillOpacity: .02 }); });
+  }
+});
+let limiteCargada = false, limiteCargando = false;
+
+function cargarLimiteParroquial() {
+  if (limiteCargada || limiteCargando) return;
+  limiteCargando = true;
+  fetch(`${SUPABASE_URL}/rest/v1/limite_parroquial_web?select=id,provincia,canton,parroquia,codigo_dpa,geom`, {
+    headers: { 'apikey': ANON_KEY, 'Authorization': `Bearer ${ANON_KEY}` }
+  })
+  .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  .then(rows => {
+    limiteLayer.addData({
+      type: 'FeatureCollection',
+      features: rows.filter(r => r.geom && r.geom.coordinates).map(r => ({
+        type: 'Feature',
+        geometry: r.geom,
+        properties: { provincia: r.provincia, canton: r.canton, parroquia: r.parroquia, codigo_dpa: r.codigo_dpa }
+      }))
+    });
+    limiteCargada = true;
+  })
+  .catch(e => {
+    console.warn('Límite parroquial no cargó:', e);
+    map.removeLayer(limiteLayer);           // la casilla se desmarca; se puede reintentar
+    const t = document.getElementById('err-toast');
+    if (t) { t.textContent = 'No se pudo cargar el límite parroquial.'; t.style.display = 'block'; setTimeout(() => { t.style.display = 'none'; }, 4000); }
+  })
+  .finally(() => { limiteCargando = false; });
+}
+map.on('overlayadd', e => { if (e.layer === limiteLayer) { cargarLimiteParroquial(); limiteLayer.bringToBack(); } });
+
 // ── Control de capas ─────────────────────────────────────────
 L.control.layers(
   { 'Mapa base': osm, 'Satélite': sat },
-  { 'Área de servicio': areaLayer },
+  { 'Área de servicio': areaLayer, 'Límite parroquial': limiteLayer },
   { position: 'topright' }
 ).addTo(map);
 
