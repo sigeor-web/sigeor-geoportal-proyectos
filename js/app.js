@@ -1,7 +1,7 @@
 // ── Config ──────────────────────────────────────────────────
 const SUPABASE_URL = 'https://vkegcorcdiuujtwwlrqd.supabase.co';
 const ANON_KEY     = 'sb_publishable_vtdZvw10DWikrZYPpCu2HQ_OGihcKO_';
-const CAMPOS = 'id_pro,geom,codigo,nombre,servicio,propietario,fiscalizador,proyectista,fecha_r,codi_alim,nom_alim,codi_sub,cod_trafo,serie,pot_inst';
+const CAMPOS = 'id_pro,geom,codigo,nombre,servicio,propietario,fiscalizador,proyectista,fecha_r,codi_alim,nom_alim,codi_sub,cod_trafo,serie,pot_inst,provincia,canton,parroquia';
 const SKIP_FIELDS = ['geom','geometry','wkb_geometry','the_geom','shape','coord_x','coord_y'];
 const PAGE_SIZE = 1000; // Supabase devuelve como máximo 1000 filas por consulta (por defecto)
 
@@ -190,6 +190,9 @@ const POPUP_ORDER = [
   { key: 'serie',       label: 'N° Serie Transf.' },
   { key: 'codi_sub',    label: 'Subestación'     },
   { key: 'nom_alim',    label: 'Alimentador'     },
+  { key: 'parroquia',   label: 'Parroquia'       },
+  { key: 'canton',      label: 'Cantón'          },
+  { key: 'provincia',   label: 'Provincia'       },
   { key: 'fiscalizador',label: 'Fiscalizador'    },
   { key: 'proyectista', label: 'Proyectista'     },
 ];
@@ -358,7 +361,13 @@ const TABLA_COLS = [
   { key: 'fiscalizador', label: 'Fiscalizador'  },
   { key: 'proyectista',  label: 'Proyectista'   },
   { key: 'fecha_r',      label: 'Fecha'         },
+  { key: 'provincia',    label: 'Provincia'     },
+  { key: 'canton',       label: 'Cantón'        },
+  { key: 'parroquia',    label: 'Parroquia'     },
 ];
+// Proyecto incompleto = le falta provincia, cantón o parroquia
+const TABLA_GEO = ['provincia', 'canton', 'parroquia'];
+const esIncompleto = r => TABLA_GEO.some(k => r[k] == null || String(r[k]).trim() === '');
 let tablaAbierta = false;
 let tablaFiltrada = [];
 let tablaOrden = { key: null, dir: 1 };
@@ -418,6 +427,7 @@ function onTablaFilter() {
 
 function limpiarFiltrosTabla() {
   document.getElementById('ap-filter').value = '';
+  const inc = document.getElementById('ap-incompletos'); if (inc) inc.checked = false;
   document.querySelectorAll('.ap-col-filters input').forEach(i => i.value = '');
   renderTabla();
 }
@@ -434,7 +444,10 @@ function renderTabla() {
     .map(i => ({ key: i.dataset.key, q: norm(i.value) }))
     .filter(f => f.q);
 
+  const soloInc = document.getElementById('ap-incompletos').checked;
+  document.getElementById('ap-inc-n').textContent = allRows.filter(esIncompleto).length.toLocaleString();
   tablaFiltrada = allRows.filter(r =>
+    (!soloInc || esIncompleto(r)) &&
     (!global || TABLA_COLS.some(c => norm(r[c.key]).includes(global))) &&
     colF.every(f => norm(r[f.key]).includes(f.q))
   );
@@ -467,7 +480,10 @@ function renderTabla() {
     const sinCoord = !r.geom || !r.geom.coordinates;
     const cls = [sinCoord ? 'ap-nocoord' : '', r.id_pro === tablaSelId ? 'ap-sel' : ''].join(' ').trim();
     return `<tr data-i="${i}" class="${cls}" title="${sinCoord ? 'Sin coordenadas' : 'Ubicar en el mapa'}">` +
-      TABLA_COLS.map(c => `<td>${escHtml(r[c.key])}</td>`).join('') + '</tr>';
+      TABLA_COLS.map(c => {
+        const vacio = TABLA_GEO.includes(c.key) && (r[c.key] == null || String(r[c.key]).trim() === '');
+        return `<td${vacio ? ' class="ap-vacio" title="Sin dato"' : ''}>${escHtml(r[c.key])}</td>`;
+      }).join('') + '</tr>';
   }).join('');
 }
 
