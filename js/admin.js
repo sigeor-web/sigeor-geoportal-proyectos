@@ -19,6 +19,9 @@ let adminEliminarId = null;  // id_pro pendiente de confirmar eliminación
 let adminOriginal = null;    // valores originales del formulario (solo se envía lo que cambió)
 let adminAlims = [];         // alimentadores [{ cod_alim, alimentador, codi_sub }]
 let adminAlimsListos = false;
+let adminParroquias = [];     // [{ provincia, canton, parroquia, codigo_dpa }] de la capa de límite parroquial
+let adminGeoOriginal = { dpa: '' };
+let adminGeoSeq = 0;
 let adminPicking = false;    // esperando un clic en el mapa para tomar la ubicación
 let adminPuntoLyr = null;    // marcador de vista previa de la ubicación
 let adminToastTimer = null;
@@ -249,9 +252,7 @@ const ADMIN_FORM = [
   { k: 'nom_alim',     label: 'Alimentador', tipo: 'text' },
   { k: 'codi_sub',     label: 'Cód. subestación', tipo: 'text' },
   { sec: 'Ubicación' },
-  { k: 'prov',         label: 'Provincia (cód.)', tipo: 'text' },
-  { k: 'cant',         label: 'Cantón (cód.)', tipo: 'text' },
-  { k: 'parr',         label: 'Parroquia', tipo: 'text' },
+  { geo: true },
   { coords: true },
   { sec: 'Observaciones' },
   { k: 'observaciones', label: 'Observaciones', tipo: 'area', full: true },
@@ -263,6 +264,14 @@ function adminConstruirForm() {
   let html = '<div class="adm-grid">';
   for (const c of ADMIN_FORM) {
     if (c.sec) { html += `<div class="adm-sec">${c.sec}</div>`; continue; }
+    if (c.geo) {
+      html += `<div class="adm-field full"><label for="g-provincia">Provincia</label><select id="g-provincia"></select></div>` +
+              `<div class="adm-field full"><label for="g-canton">Cantón</label><select id="g-canton"></select></div>` +
+              `<div class="adm-field full"><label for="g-parroquia">Parroquia</label><select id="g-parroquia"></select></div>` +
+              `<div class="adm-field full adm-coordbar"><button type="button" class="adm-btn" onclick="adminDetectarDesdeCampos(true)">🔍 Detectar por la ubicación</button>` +
+              `<span class="adm-hint" id="h-geo"></span></div>`;
+      continue;
+    }
     if (c.coords) {
       html += `<div class="adm-field"><label for="f-ux">UTM Este (X)</label>` +
                 `<input id="f-ux" type="text" inputmode="decimal" autocomplete="off" placeholder="ej. 615692"></div>` +
@@ -296,6 +305,8 @@ function adminConstruirForm() {
   body.innerHTML = html;
   body.dataset.listo = '1';
 
+  admEl('g-provincia').addEventListener('change', () => adminLlenarGeo({ provincia: admEl('g-provincia').value }));
+  admEl('g-canton').addEventListener('change', () => adminLlenarGeo({ provincia: admEl('g-provincia').value, canton: admEl('g-canton').value }));
   admEl('f-codigo').addEventListener('input', adminValidarCodigo);
   admEl('f-codigo').addEventListener('change', () => adminValidarDup('codigo', true));
   admEl('f-cod_trafo').addEventListener('input', adminValidarTrafo);
@@ -424,6 +435,61 @@ function adminValidarDup(k, remoto) {
 function adminValidarCodigo() { adminValidarDup('codigo', false); }
 function adminValidarTrafo() { adminValidarDup('cod_trafo', false); }
 
+// ── Provincia / cantón / parroquia (nombres) ─────────────────────
+async function adminCargarParroquias() {
+  if (adminParroquias.length) return;
+  try {
+    adminParroquias = await fetchAllPages('limite_parroquial_web', 'provincia,canton,parroquia,codigo_dpa', 'codigo_dpa');
+  } catch (e) {
+    console.warn('parroquias no cargaron:', e);
+  }
+}
+
+// sel: { provincia?, canton?, dpa? }; con dpa se deducen los otros dos
+function adminLlenarGeo(sel) {
+  sel = sel || {};
+  if (sel.dpa) {
+    const x = adminParroquias.find(a => a.codigo_dpa === sel.dpa);
+    if (x) { sel.provincia = x.provincia; sel.canton = x.canton; }
+  }
+  const uniq = arr => [...new Set(arr)].sort((a, b) => String(a).localeCompare(String(b), 'es'));
+  const opts = (vals, actual, vacio) => `<option value="">${vacio}</option>` +
+    vals.map(v => `<option value="${escHtml(v)}"${v === actual ? ' selected' : ''}>${escHtml(v)}</option>`).join('');
+  const provs = uniq(adminParroquias.map(a => a.provincia));
+  const cants = uniq(adminParroquias.filter(a => a.provincia === sel.provincia).map(a => a.canton));
+  admEl('g-provincia').innerHTML = opts(provs, sel.provincia, '— Provincia —');
+  admEl('g-canton').innerHTML = opts(cants, sel.canton, '— Cantón —');
+  const pars = adminParroquias.filter(a => a.provincia === sel.provincia && a.canton === sel.canton)
+    .sort((a, b) => a.parroquia.localeCompare(b.parroquia, 'es'));
+  admEl('g-parroquia').innerHTML = '<option value="">— Parroquia —</option>' +
+    pars.map(a => `<option value="${escHtml(a.codigo_dpa)}"${a.codigo_dpa === sel.dpa ? ' selected' : ''}>${escHtml(a.parroquia)}</option>`).join('');
+}
+
+// Busca en el servidor la parroquia donde cae la ubicación escrita en los campos UTM
+async function adminDetectarDesdeCampos(manual) {
+  const h = admEl('h-geo');
+  const c = adminLeerCoords();
+  if (c.err || c.x === null) { if (manual) h.textContent = 'Primero ingresa las coordenadas.'; return; }
+  const p = utm17SToWgs84(c.x, c.y);
+  const seq = ++adminGeoSeq;
+  h.textContent = 'Buscando parroquia…';
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/parroquia_en_punto`, {
+      method: 'POST',
+      headers: { 'apikey': ANON_KEY, 'Authorization': `Bearer ${ANON_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lng: p.lng, lat: p.lat })
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = await res.json();
+    if (seq !== adminGeoSeq) return;
+    if (!rows.length) { h.textContent = '⚠ La ubicación no cae en ninguna parroquia cargada: elígela a mano.'; return; }
+    adminLlenarGeo({ dpa: rows[0].codigo_dpa });
+    h.textContent = `✔ Detectado por la ubicación: ${rows[0].parroquia}, ${rows[0].canton}. Confirma o corrige.`;
+  } catch (e) {
+    if (seq === adminGeoSeq) h.textContent = 'No se pudo detectar la parroquia; elígela a mano.';
+  }
+}
+
 function adminAutocompletarAlim() {
   const h = admEl('h-codi_alim');
   h.textContent = '';
@@ -484,6 +550,7 @@ function adminMarcarPunto(lat, lng, opts) {
     const u = wgs84ToUtm17S(q.lng, q.lat);
     admEl('f-ux').value = u.x;
     admEl('f-uy').value = u.y;
+    adminDetectarDesdeCampos(false);
   });
   if (opts && opts.centrar) adminCentrar(lat, lng, 16);
 }
@@ -493,6 +560,7 @@ function adminVistaPreviaCoords() {
   if (c.err || c.x === null) { adminMarcarPunto(null); return; }
   const p = utm17SToWgs84(c.x, c.y);
   adminMarcarPunto(p.lat, p.lng, { centrar: true });
+  adminDetectarDesdeCampos(false);
 }
 
 function adminTomarDelMapa() {
@@ -509,6 +577,7 @@ function adminAlClicMapa(e) {
   admEl('f-uy').value = u.y;
   adminMarcarPunto(e.latlng.lat, e.latlng.lng);
   adminFinPick();
+  adminDetectarDesdeCampos(false);
 }
 
 function adminCancelarPick() {
@@ -525,6 +594,7 @@ function adminFinPick() {
 async function adminAbrirForm(titulo, rec) {
   adminConstruirForm();
   await adminCargarAlims();
+  await adminCargarParroquias();
   adminLlenarListas();
   admEl('adm-form-title').textContent = titulo;
   admEl('adm-form-el').reset();
@@ -562,6 +632,18 @@ async function adminAbrirForm(titulo, rec) {
     adminOriginal.uy = u.y;
     adminMarcarPunto(lat, lng);
   }
+  // Provincia / cantón / parroquia del registro (por nombre); si falta, se propone según la ubicación
+  adminGeoOriginal = { dpa: '' };
+  let selGeo = {};
+  if (rec) {
+    const porCod = adminParroquias.find(a => a.codigo_dpa === rec.parr);
+    const porNom = rec.parroquia && adminParroquias.find(a => a.parroquia === rec.parroquia && (!rec.provincia || a.provincia === rec.provincia));
+    const hit = porNom || porCod;
+    if (hit && rec.parroquia) { selGeo = { dpa: hit.codigo_dpa }; adminGeoOriginal = { dpa: hit.codigo_dpa }; }
+  }
+  adminLlenarGeo(selGeo);
+  admEl('h-geo').textContent = '';
+  if (!selGeo.dpa && admEl('f-ux').value) adminDetectarDesdeCampos(false);
   adminValidarCodigo();
   adminValidarTrafo();
   adminAbrirModal('adm-form');
@@ -630,6 +712,7 @@ async function adminEnviarCoords(ev) {
   admEl('f-ux').value = x;
   admEl('f-uy').value = y;
   adminMarcarPunto(p.lat, p.lng, { centrar: true });
+  adminDetectarDesdeCampos(false);
 }
 
 async function adminEditar(id) {
@@ -718,6 +801,14 @@ async function adminGuardar(ev) {
     if (!c.k) continue;
     const v = valores[c.k];
     if (nuevo ? v !== null : v !== adminOriginal[c.k]) payload[c.k] = v;
+  }
+  const dpa = admEl('g-parroquia').value;
+  if (dpa && (nuevo || dpa !== adminGeoOriginal.dpa)) {
+    const par = adminParroquias.find(a => a.codigo_dpa === dpa);
+    if (par) Object.assign(payload, {
+      provincia: par.provincia, canton: par.canton, parroquia: par.parroquia,
+      prov: dpa.slice(0, 2), cant: dpa.slice(0, 4), parr: dpa
+    });
   }
   const cambioCoords = nuevo ? coords.x !== null
                              : (coords.x !== adminOriginal.ux || coords.y !== adminOriginal.uy);

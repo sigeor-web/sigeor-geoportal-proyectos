@@ -298,3 +298,7 @@ body.admin-picking #adm-pick-banner{display:block}
 @keyframes admPulso{0%{transform:scale(.4);opacity:.9}100%{transform:scale(5);opacity:0}}
 @keyframes admCae{0%{transform:translateY(-26px);opacity:0}70%{transform:translateY(3px);opacity:1}100%{transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.adm-pulse,.adm-pin-ico{animation:none}}
+
+/* Tabla: proyectos incompletos */
+.ap-chk{display:inline-flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap;cursor:pointer;padding:3px 8px;border:1px solid #f0c36d;background:#fff4d6;border-radius:6px;color:#6b4500}
+#ap-table td.ap-vacio{background:#fff4d6}

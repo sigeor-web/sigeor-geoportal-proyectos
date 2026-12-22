@@ -53,6 +53,7 @@
       <input id="ap-filter" type="text" placeholder="Filtrar en todas las columnas…" autocomplete="off"
              oninput="onTablaFilter()">
       <span id="ap-count"></span>
+      <label class="ap-chk" title="Muestra los proyectos a los que les falta provincia, cantón o parroquia"><input type="checkbox" id="ap-incompletos" onchange="renderTabla()"> Sin parroquia / incompletos (<span id="ap-inc-n">0</span>)</label>
       <button class="ap-btn" onclick="limpiarFiltrosTabla()">Limpiar filtros</button>
       <span class="ap-hint">Clic en una fila para ubicarla en el mapa</span>
       <button class="ap-btn ap-pos" id="btn-tabla-pos" onclick="cambiarPosTabla()" title="Cambiar la posición de la tabla"></button>
