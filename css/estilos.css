@@ -158,7 +158,7 @@ body { font-family: system-ui, -apple-system, sans-serif; background: #f4f7fb; }
 .pup-table td:first-child { font-weight: 600; color: #334; white-space: nowrap; }
 
 /* ── Tabla de atributos ── */
-:root { --ap-h: 40vh; }
+:root { --ap-h: 40vh; --ap-w: 50vw; }
 #attr-panel {
   display: none; position: fixed; left: 0; right: 0; bottom: 0; height: var(--ap-h);
   background: #fff; z-index: 1000; flex-direction: column;
@@ -169,11 +169,11 @@ body.tabla-abierta #map { bottom: var(--ap-h); }
 /* Variante: tabla en la mitad izquierda, mapa en la mitad derecha (pantallas anchas) */
 @media (min-width: 801px) {
   body.tabla-izq #attr-panel {
-    top: 52px; bottom: 0; right: auto; width: 50vw; height: auto;
+    top: 52px; bottom: 0; right: auto; width: var(--ap-w); height: auto;
     border-top: none; border-right: 3px solid #003d6b;
     box-shadow: 3px 0 12px rgba(0,0,0,.25);
   }
-  body.tabla-abierta.tabla-izq #map { bottom: 0; left: 50vw; }
+  body.tabla-abierta.tabla-izq #map { bottom: 0; left: var(--ap-w); }
   body.tabla-izq .ap-hint { display: none; }
   body.tabla-izq #ap-filter { flex: 1; min-width: 160px; }
 }
@@ -311,3 +311,22 @@ body.admin-picking #adm-pick-banner{display:block}
 #memo-preview{border:1px solid #cdd8e2;border-radius:6px;padding:10px 12px;background:#fcfdff;font-family:"Times New Roman",serif;font-size:13px;max-height:38vh;overflow:auto}
 #memo-preview p{margin:0 0 8px}
 #memo-preview td{font-size:13px}
+
+/* Asa para redimensionar / minimizar la tabla de atributos */
+#ap-resize{position:absolute;z-index:5;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;-webkit-user-select:none}
+#ap-resize span{background:#9fb3c8;border-radius:3px}
+#ap-resize:hover span,body.ap-dragging #ap-resize span{background:#003d6b}
+body:not(.tabla-izq) #ap-resize{left:0;right:0;top:-8px;height:14px;cursor:ns-resize}
+body:not(.tabla-izq) #ap-resize span{width:56px;height:4px}
+body.ap-dragging,body.ap-dragging *{user-select:none!important;-webkit-user-select:none!important}
+body.ap-dragging #map{pointer-events:none}
+body.ap-dragging.tabla-izq,body.ap-dragging.tabla-izq *{cursor:ew-resize!important}
+body.ap-dragging:not(.tabla-izq),body.ap-dragging:not(.tabla-izq) *{cursor:ns-resize!important}
+body.ap-min:not(.tabla-izq){--ap-h:44px!important}
+body.ap-min:not(.tabla-izq) .ap-body{display:none}
+@media (min-width:801px){
+  body.tabla-izq #ap-resize{top:0;bottom:0;right:-8px;width:14px;cursor:ew-resize}
+  body.tabla-izq #ap-resize span{width:4px;height:56px}
+  body.ap-min.tabla-izq{--ap-w:30px!important}
+  body.ap-min.tabla-izq #attr-panel>:not(#ap-resize){display:none}
+}

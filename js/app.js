@@ -384,8 +384,54 @@ function aplicarPosTabla() {
     tablaPos === 'izq' ? '⬇ Mostrar abajo' : '⬅ Mostrar a la izquierda';
 }
 
+// ── Redimensionar / minimizar la tabla arrastrando su borde ──
+let apSize = { h: null, w: null, min: false };
+try { apSize = Object.assign(apSize, JSON.parse(localStorage.getItem('sigeor_tabla_size') || '{}')); } catch (e) {}
+function aplicarTamTabla() {
+  const r = document.documentElement.style;
+  if (apSize.h) r.setProperty('--ap-h', apSize.h + 'px'); else r.removeProperty('--ap-h');
+  if (apSize.w) r.setProperty('--ap-w', apSize.w + 'px'); else r.removeProperty('--ap-w');
+  document.body.classList.toggle('ap-min', !!apSize.min);
+}
+function guardarTamTabla() { try { localStorage.setItem('sigeor_tabla_size', JSON.stringify(apSize)); } catch (e) {} }
+function refrescarMapaTabla() { map.invalidateSize(); }
+(function () {
+  const asa = document.getElementById('ap-resize');
+  let arrastrando = false;
+  asa.addEventListener('pointerdown', e => {
+    arrastrando = true; asa.setPointerCapture(e.pointerId);
+    document.body.classList.add('ap-dragging'); e.preventDefault();
+  });
+  asa.addEventListener('pointermove', e => {
+    if (!arrastrando) return;
+    const izq = document.body.classList.contains('tabla-izq') && window.innerWidth > 800;
+    if (izq) {
+      const w = e.clientX;
+      if (w < 110) apSize.min = true;
+      else { apSize.min = false; apSize.w = Math.min(w, window.innerWidth - 120); }
+    } else {
+      const hgt = window.innerHeight - e.clientY;
+      if (hgt < 90) apSize.min = true;
+      else { apSize.min = false; apSize.h = Math.min(hgt, window.innerHeight - 110); }
+    }
+    aplicarTamTabla(); refrescarMapaTabla();
+  });
+  const fin = () => {
+    if (!arrastrando) return;
+    arrastrando = false; document.body.classList.remove('ap-dragging');
+    guardarTamTabla(); setTimeout(refrescarMapaTabla, 50);
+  };
+  asa.addEventListener('pointerup', fin); asa.addEventListener('pointercancel', fin);
+  asa.addEventListener('dblclick', () => {
+    apSize.min = !apSize.min; aplicarTamTabla(); guardarTamTabla(); setTimeout(refrescarMapaTabla, 50);
+  });
+})();
+apSize.min = false;   // siempre abre desplegada; el tamaño elegido sí se recuerda
+aplicarTamTabla();
+
 function cambiarPosTabla() {
   tablaPos = tablaPos === 'izq' ? 'abajo' : 'izq';
+  apSize.min = false; aplicarTamTabla();
   try { localStorage.setItem('sigeor_tabla_pos', tablaPos); } catch (e) {}
   aplicarPosTabla();
   setTimeout(() => map.invalidateSize(), 50);
