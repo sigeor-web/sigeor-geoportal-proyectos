@@ -156,6 +156,7 @@
     <div class="adm-err" id="adm-form-err"></div>
     <div class="adm-actions">
       <button type="button" class="adm-btn adm-danger" id="adm-del-btn" onclick="adminEliminarDesdeForm()">🗑 Eliminar</button>
+      <button type="button" class="adm-btn" id="adm-memo-btn" onclick="adminMemoDesdeForm()">🖨 Memorando</button>
       <span class="adm-spacer"></span>
       <button type="button" class="adm-btn" onclick="adminCerrarForm()">Cancelar</button>
       <button type="submit" class="adm-btn adm-primary" id="adm-save-btn">Guardar</button>
@@ -181,6 +182,34 @@
       <button type="submit" class="adm-btn adm-primary">Ubicar y continuar</button>
     </div>
   </form>
+</div>
+
+<div class="adm-overlay" id="adm-memo">
+  <div class="adm-modal adm-modal-lg">
+    <h2>🖨 Memorando de ingreso al SIG</h2>
+    <div class="adm-body">
+      <div class="adm-grid">
+        <div class="adm-field"><label for="m-nro">Memorando Nro. (lo asigna Quipux, opcional)</label><input id="m-nro" type="text" placeholder="CNEL-EOR-SIG-2026-0000-M" autocomplete="off"></div>
+        <div class="adm-field"><label for="m-fecha">Fecha</label><input id="m-fecha" type="date"></div>
+        <div class="adm-field"><label for="m-para">PARA</label><input id="m-para" type="text" autocomplete="off"></div>
+        <div class="adm-field"><label for="m-cargo">Cargo del destinatario (opcional)</label><input id="m-cargo" type="text" autocomplete="off"></div>
+        <div class="adm-field full"><label for="m-asunto">ASUNTO</label><input id="m-asunto" type="text" autocomplete="off"></div>
+        <div class="adm-field"><label for="m-firmante">Firmante</label><input id="m-firmante" type="text" autocomplete="off"></div>
+        <div class="adm-field"><label for="m-firmacargo">Cargo del firmante</label><input id="m-firmacargo" type="text" autocomplete="off"></div>
+        <div class="adm-sec">Cuerpo del memorando (esto es lo que se copia a Quipux)</div>
+        <div class="adm-field full"><div id="memo-preview"></div></div>
+      </div>
+    </div>
+    <div class="adm-hint warn" id="memo-aviso" style="display:none"></div>
+    <div class="adm-actions adm-wrap">
+      <button type="button" class="adm-btn" onclick="adminMemoCopiarPara()">Copiar PARA</button>
+      <button type="button" class="adm-btn" onclick="adminMemoCopiarAsunto()">Copiar ASUNTO</button>
+      <button type="button" class="adm-btn adm-primary" onclick="adminMemoCopiarCuerpo()">📋 Copiar cuerpo para Quipux</button>
+      <button type="button" class="adm-btn" onclick="adminMemoImprimir()">🖨 Imprimir / PDF</button>
+      <span class="adm-spacer"></span>
+      <button type="button" class="adm-btn" onclick="adminCerrarModal('adm-memo')">Cerrar</button>
+    </div>
+  </div>
 </div>
 
 <div class="adm-overlay" id="adm-confirm">

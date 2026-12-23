@@ -211,6 +211,7 @@ document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (adminPicking) { adminCancelarPick(); return; }
   if (admEl('adm-coords').classList.contains('open')) { adminCerrarModal('adm-coords'); return; }
+  if (admEl('adm-memo').classList.contains('open')) { adminCerrarModal('adm-memo'); return; }
   if (admEl('adm-confirm').classList.contains('open')) { adminCerrarModal('adm-confirm'); return; }
   if (admEl('adm-form').classList.contains('open')) { adminCerrarForm(); return; }
   if (admEl('adm-login').classList.contains('open')) adminCerrarModal('adm-login');
@@ -222,7 +223,8 @@ function adminPopupHtml(id) {
   const n = Number(id);
   return `<div class="pup-admin">` +
     `<button type="button" onclick="adminEditar(${n})">✏️ Editar</button>` +
-    `<button type="button" class="pa-del" onclick="adminPedirEliminar(${n})">🗑 Eliminar</button></div>`;
+    `<button type="button" class="pa-del" onclick="adminPedirEliminar(${n})">🗑 Eliminar</button>` +
+    `<button type="button" class="pa-memo" onclick="adminImprimir(${n})">🖨 Memorando</button></div>`;
 }
 
 // ── Formulario ───────────────────────────────────────────────────
@@ -602,6 +604,7 @@ async function adminAbrirForm(titulo, rec) {
   ADMIN_FORM.forEach(c => { if (c.k) admEl('h-' + c.k).textContent = ''; });
   admEl('f-reporte').dataset.auto = '';
   admEl('adm-del-btn').style.display = adminEditId == null ? 'none' : '';
+  admEl('adm-memo-btn').style.display = adminEditId == null ? 'none' : '';
 
   adminOriginal = {};
   for (const c of ADMIN_FORM) {
@@ -895,6 +898,194 @@ async function adminRecargar() {
   } catch (e) {
     adminToast('No se pudo recargar: ' + e.message, 'err');
   }
+}
+
+// ════════════════════════════════════════════════════════════════
+// Memorando de ingreso al SIG (para copiar a Quipux o imprimir)
+// ════════════════════════════════════════════════════════════════
+const ADMIN_MEMO_FIRMANTE = 'Ing. Oswaldo Guillermo Alba Ramos, Mgs';
+const ADMIN_MEMO_FIRMANTE_CARGO = 'ASISTENTE ADMINISTRATIVO - EOR, ENCARGADO SIG';
+const ADMIN_MESES_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
+                        'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+let adminMemoRec = null;
+
+// "EL ORO" → "El Oro", "LA CUCA" → "La Cuca", "SAN JUAN DE X" → "San Juan de X"
+function adminTitulo(s) {
+  if (s == null || String(s).trim() === '') return '';
+  const peq = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y', 'e']);
+  return String(s).trim().toLowerCase().split(/\s+/).map((w, i) =>
+    (i > 0 && peq.has(w)) ? w : w.replace(/^(\(?)(\p{L})/u, (m, a, b) => a + b.toUpperCase())).join(' ');
+}
+
+function adminFechaMemo(iso) {              // "2026-12-23" → "23 de diciembre de 2026"
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  return `${parseInt(m[3], 10)} de ${ADMIN_MESES_ES[parseInt(m[2], 10) - 1]} de ${m[1]}`;
+}
+
+function adminHoyISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// Filas de la tabla del memorando, en el mismo orden del formato oficial
+function adminMemoFilas(r) {
+  let coord = '';
+  if (r.coord_x != null && r.coord_y != null) coord = `${r.coord_x};${r.coord_y}`;
+  else if (r.geom && r.geom.coordinates) { const u = wgs84ToUtm17S(r.geom.coordinates[0], r.geom.coordinates[1]); coord = `${u.x};${u.y}`; }
+  const v = x => (x == null ? '' : String(x));
+  return [
+    ['Tramite - Caso', v(r.codigo)],
+    ['Servicio', v(r.servicio)],
+    ['Nombre', v(r.nombre)],
+    ['Capacidad Instalada KVA', v(r.pot_inst)],
+    ['Código CNEL', v(r.cod_trafo)],
+    ['Serie', v(r.serie)],
+    ['Marca', v(r.marca)],
+    ['Proyectista', v(r.proyectista)],
+    ['Provincia', adminTitulo(r.provincia)],
+    ['Cantón', adminTitulo(r.canton)],
+    ['Parroquia', adminTitulo(r.parroquia)],
+    ['Coordenadas', coord],
+    ['Alimentador', v(r.nom_alim)],
+  ];
+}
+
+// Cuerpo del memorando (lo que se pega en Quipux): HTML con estilos en línea para que conserve bordes
+function adminMemoCuerpoHtml(r, paraImpresion) {
+  const celda = 'border:1px solid #000;padding:2px 5px;vertical-align:top;';
+  const filas = adminMemoFilas(r).map(([k, val]) =>
+    `<tr><td style="${celda}width:32%">${escHtml(k)}</td><td style="${celda}">${escHtml(val)}</td></tr>`).join('');
+  return `<p>De mi consideración:</p>` +
+    `<p style="text-align:justify">Una vez descargada y revisada la información proveniente del proyecto eléctrico particular cuyo caso es ${escHtml(r.codigo)}. ` +
+    `Informo que este cumple con los parámetros necesarios para su registro a la BD SIG UN EOR.</p>` +
+    `<table style="border-collapse:collapse;width:100%;border:1px solid #000" border="1" cellpadding="3" cellspacing="0">${filas}</table>` +
+    `<p>Por tanto, el área SIG certifica el ingreso de información correspondiente al trámite mencionado.</p>` +
+    `<p>Con sentimientos de distinguida consideración.</p>` +
+    `<p>Atentamente,</p>`;
+}
+
+function adminMemoCuerpoTexto(r) {
+  return 'De mi consideración:\n\n' +
+    `Una vez descargada y revisada la información proveniente del proyecto eléctrico particular cuyo caso es ${r.codigo}. ` +
+    'Informo que este cumple con los parámetros necesarios para su registro a la BD SIG UN EOR.\n\n' +
+    adminMemoFilas(r).map(([k, val]) => `${k}\t${val}`).join('\n') +
+    '\n\nPor tanto, el área SIG certifica el ingreso de información correspondiente al trámite mencionado.\n\n' +
+    'Con sentimientos de distinguida consideración.\n\nAtentamente,';
+}
+
+async function adminImprimir(id) {
+  if (!adminOk) return;
+  map.closePopup();
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/proyectos?id_pro=eq.${Number(id)}&select=*`, { headers: adminHeaders(ANON_KEY) });
+    const rows = await adminLeerRespuesta(res);
+    if (!rows.length) throw new Error('El proyecto ya no existe.');
+    adminMemoRec = rows[0];
+  } catch (e) { adminToast(e.message, 'err'); return; }
+  const r = adminMemoRec;
+  admEl('m-nro').value = '';
+  admEl('m-fecha').value = adminHoyISO();
+  admEl('m-para').value = r.fiscalizador || '';
+  admEl('m-cargo').value = '';
+  admEl('m-asunto').value = `Aprobación e ingreso del proyecto eléctrico caso ${r.codigo ?? ''}`;
+  admEl('m-firmante').value = ADMIN_MEMO_FIRMANTE;
+  admEl('m-firmacargo').value = ADMIN_MEMO_FIRMANTE_CARGO;
+  admEl('memo-preview').innerHTML = adminMemoCuerpoHtml(r);
+  const faltan = adminMemoFilas(r).filter(([k, val]) => val === '' && !['Marca'].includes(k)).map(([k]) => k);
+  admEl('memo-aviso').textContent = faltan.length ? '⚠ Faltan datos en el proyecto: ' + faltan.join(', ') + '. Complétalos con Editar antes de usar el memorando.' : '';
+  admEl('memo-aviso').style.display = faltan.length ? 'block' : 'none';
+  adminAbrirModal('adm-memo');
+}
+
+function adminMemoDesdeForm() { if (adminEditId != null) adminImprimir(adminEditId); }
+
+// Copia al portapapeles con formato (HTML + texto); si el navegador no lo permite, usa selección manual
+async function adminCopiar(html, texto, aviso) {
+  try {
+    if (navigator.clipboard && window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/html': new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob([texto], { type: 'text/plain' })
+      })]);
+    } else if (navigator.clipboard && !html) {
+      await navigator.clipboard.writeText(texto);
+    } else { throw new Error('sin portapapeles enriquecido'); }
+    adminToast(aviso, 'ok');
+  } catch (e) {
+    try {
+      const d = document.createElement('div');
+      d.contentEditable = 'true';
+      d.style.cssText = 'position:fixed;left:-9999px;top:0;white-space:pre-wrap';
+      if (html) d.innerHTML = html; else d.textContent = texto;
+      document.body.appendChild(d);
+      const sel = window.getSelection(); const rg = document.createRange();
+      rg.selectNodeContents(d); sel.removeAllRanges(); sel.addRange(rg);
+      const ok = document.execCommand('copy');
+      sel.removeAllRanges(); document.body.removeChild(d);
+      adminToast(ok ? aviso : 'No se pudo copiar automáticamente.', ok ? 'ok' : 'err');
+    } catch (e2) { adminToast('No se pudo copiar automáticamente.', 'err'); }
+  }
+}
+
+function adminMemoCopiarPara() {
+  const t = [admEl('m-para').value.trim(), admEl('m-cargo').value.trim()].filter(Boolean).join(' - ');
+  adminCopiar('', t, 'PARA copiado');
+}
+function adminMemoCopiarAsunto() { adminCopiar('', admEl('m-asunto').value.trim(), 'ASUNTO copiado'); }
+function adminMemoCopiarCuerpo() {
+  if (!adminMemoRec) return;
+  adminCopiar(adminMemoCuerpoHtml(adminMemoRec), adminMemoCuerpoTexto(adminMemoRec), 'Cuerpo copiado: pégalo en Quipux');
+}
+
+// Impresión / PDF: documento A4 con el formato del memorando (sin firma electrónica: la firma se hace en Quipux)
+function adminMemoImprimir() {
+  const r = adminMemoRec; if (!r) return;
+  const base = new URL('img/', location.href).href;
+  const nro = admEl('m-nro').value.trim();
+  const fecha = adminFechaMemo(admEl('m-fecha').value);
+  const para = admEl('m-para').value.trim(), cargo = admEl('m-cargo').value.trim();
+  const doc = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Memorando ${escHtml(r.codigo)}</title>
+<style>
+@page{size:A4;margin:14mm 22mm 30mm 22mm}
+*{box-sizing:border-box}
+body{font-family:"Times New Roman",Times,serif;font-size:12pt;color:#000;margin:0}
+.logo{height:24mm;display:block}
+.der{text-align:right;font-weight:bold;margin:0}
+.bloque{margin:10mm 0 0}
+.fila{display:flex;margin:5mm 0}.fila b.k{width:24mm;flex:none}
+p{margin:0 0 5mm;text-align:justify}.der{text-align:right}
+table{border-collapse:collapse;width:100%;margin:5mm 0 8mm}
+td{border:1px solid #000;padding:1px 4px;vertical-align:top}td:first-child{width:32%}
+.firma{margin-top:8mm}
+.borrador{margin:0 0 2mm;font:italic 8.5pt Arial,sans-serif;color:#666;text-align:left}
+.pie{position:fixed;bottom:0;left:0;right:0}.pie .fila2{display:flex;justify-content:space-between;align-items:flex-end}
+.pie img{height:14mm}.pie img.ne{height:13mm}
+</style></head><body>
+<img class="logo" src="${base}logo-republica-ecuador.png" alt="República del Ecuador">
+<p class="der" style="margin-top:6mm">Memorando Nro. ${nro ? escHtml(nro) : '(pendiente: lo asigna Quipux)'}</p>
+<p class="der">Machala, ${escHtml(fecha)}</p>
+<div class="bloque">
+<div class="fila"><b class="k">PARA:</b><div>${escHtml(para)}${cargo ? `<br><b>${escHtml(cargo)}</b>` : ''}</div></div>
+<div class="fila"><b class="k">ASUNTO:</b><div>${escHtml(admEl('m-asunto').value.trim())}</div></div>
+</div>
+${adminMemoCuerpoHtml(r, true).replace(/ style="[^"]*"/g, '')}
+<div class="firma"><b>${escHtml(admEl('m-firmante').value.trim())}</b><br><b>${escHtml(admEl('m-firmacargo').value.trim())}</b></div>
+<div class="pie"><div class="borrador">Documento generado desde el Geoportal SIGEOR · pendiente de firma electrónica en Quipux</div>
+<div class="fila2"><img src="${base}pie-cnel-eor.png" alt="CNEL EP - Unidad de Negocio El Oro"><img class="ne" src="${base}logo-nuevo-ecuador.png" alt="El nuevo Ecuador"></div></div>
+</body></html>`;
+  const f = document.createElement('iframe');
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  document.body.appendChild(f);
+  f.srcdoc = doc;
+  f.onload = () => {
+    const w = f.contentWindow;
+    const imgs = [...w.document.images];
+    Promise.all(imgs.map(i => i.complete ? 0 : new Promise(res => { i.onload = i.onerror = res; }))).then(() => {
+      w.focus(); w.print();
+      setTimeout(() => f.remove(), 60000);
+    });
+  };
 }
 
 // ── Tabla de atributos: doble clic en una fila = editar ──────────
