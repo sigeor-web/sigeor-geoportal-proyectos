@@ -302,3 +302,12 @@ body.admin-picking #adm-pick-banner{display:block}
 /* Tabla: proyectos incompletos */
 .ap-chk{display:inline-flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap;cursor:pointer;padding:3px 8px;border:1px solid #f0c36d;background:#fff4d6;border-radius:6px;color:#6b4500}
 #ap-table td.ap-vacio{background:#fff4d6}
+
+/* Memorando */
+.adm-modal-lg{width:min(780px,100%)}
+.adm-wrap{flex-wrap:wrap}
+.pup-admin{flex-wrap:wrap}
+.pup-admin .pa-memo{flex-basis:100%;color:#003d6b;font-weight:600}
+#memo-preview{border:1px solid #cdd8e2;border-radius:6px;padding:10px 12px;background:#fcfdff;font-family:"Times New Roman",serif;font-size:13px;max-height:38vh;overflow:auto}
+#memo-preview p{margin:0 0 8px}
+#memo-preview td{font-size:13px}
