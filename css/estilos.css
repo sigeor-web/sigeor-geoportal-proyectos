@@ -330,3 +330,30 @@ body.ap-min:not(.tabla-izq) .ap-body{display:none}
   body.ap-min.tabla-izq{--ap-w:30px!important}
   body.ap-min.tabla-izq #attr-panel>:not(#ap-resize){display:none}
 }
+
+/* Ubicarme: ir a una coordenada */
+.loc-ctl{background:#fff;border-radius:8px;box-shadow:0 1px 6px rgba(0,0,0,.35);border:0;font-size:12.5px;color:#1b2a3a;max-width:230px}
+.loc-toggle{display:block;width:100%;border:0;background:#fff;border-radius:8px;padding:7px 11px;font-weight:700;color:#003d6b;cursor:pointer;font-size:13px}
+.loc-toggle:hover{background:#e8f0ff}
+.loc-panel{padding:8px 10px 10px;border-top:1px solid #dde4ee;display:flex;flex-direction:column;gap:6px}
+.loc-panel[hidden]{display:none}
+.loc-modes{display:flex;border:1px solid #c9d3e0;border-radius:6px;overflow:hidden}
+.loc-modes button{flex:1;border:0;background:#fff;padding:4px 6px;font-size:12px;cursor:pointer;color:#334}
+.loc-modes button.on{background:#003d6b;color:#fff;font-weight:700}
+.loc-panel label{display:flex;flex-direction:column;gap:2px;font-size:11.5px;color:#556;font-weight:600}
+.loc-panel input{border:1px solid #c9d3e0;border-radius:5px;padding:5px 7px;font-size:13px;width:100%;box-sizing:border-box;color:#1b2a3a}
+.loc-panel input:focus{outline:2px solid #1d6fd8;outline-offset:-1px}
+.loc-hint{font-size:11px;color:#889}
+.loc-btns{display:flex;gap:6px}
+.loc-btns button{flex:1;border:1px solid #c9d3e0;border-radius:5px;background:#fff;padding:5px;font-size:12px;cursor:pointer}
+.loc-btns .loc-go{background:#1d6fd8;color:#fff;border-color:#1d6fd8;font-weight:700}
+.loc-msg{font-size:11.5px;color:#556;min-height:0}
+.loc-msg.err{color:#b03a2e}
+.loc-msg:empty{display:none}
+/* Pin azul con destello */
+.loc-pin-wrap{background:none;border:0}
+.loc-pin{position:relative;width:34px;height:44px}
+.loc-pin-ico{position:absolute;left:3px;top:2px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.45));animation:admCae .45s ease-out}
+.loc-pulse{position:absolute;left:17px;top:42px;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:rgba(29,111,216,.55);animation:admPulso 1.6s ease-out infinite}
+.loc-pulse.d2{animation-delay:.8s}
+@media(prefers-reduced-motion:reduce){.loc-pulse,.loc-pin-ico{animation:none}}
