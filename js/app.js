@@ -146,6 +146,121 @@ L.control.layers(
   { position: 'topright' }
 ).addTo(map);
 
+// ── Ubicarme: ir a una coordenada (UTM 17S o geográficas) con pin y destello ──
+const LOC_PIN_SVG = '<svg viewBox="0 0 28 40" width="28" height="40" aria-hidden="true">' +
+  '<path d="M14 1C7 1 1.5 6.4 1.5 13.2 1.5 22.5 14 39 14 39s12.5-16.5 12.5-25.8C26.5 6.4 21 1 14 1z" fill="#1d6fd8" stroke="#fff" stroke-width="2"/>' +
+  '<circle cx="14" cy="13.2" r="4.8" fill="#fff"/></svg>';
+let locMarker = null;
+let locModo = 'utm';
+try { locModo = localStorage.getItem('sigeor_loc_modo') === 'geo' ? 'geo' : 'utm'; } catch (e) {}
+
+// Lee un número aceptando coma decimal ("-3,5") y signo menos tipográfico
+function locNum(s) {
+  const t = String(s == null ? '' : s).trim().replace(/[−–]/g, '-').replace(',', '.');
+  return t === '' ? NaN : Number(t);
+}
+
+// Si el usuario pega "a; b" o "a b" o "a, b" en el primer campo, lo reparte en los dos campos
+function locRepartir(v1, v2) {
+  if (String(v2).trim() !== '') return [v1, v2];
+  const m = String(v1).trim().match(/^(-?[\d.,]+)\s*(?:;|\s|,\s)\s*(-?[\d.,]+)$/);
+  return m ? [m[1], m[2]] : [v1, v2];
+}
+
+function locLeer() {
+  let [v1, v2] = locRepartir(document.getElementById('loc-a').value, document.getElementById('loc-b').value);
+  const a = locNum(v1), b = locNum(v2);
+  if (!isFinite(a) || !isFinite(b)) return { err: 'Escribe los dos valores numéricos.' };
+  if (locModo === 'utm') {
+    if (a < 100000 || a > 900000 || b < 9000000 || b > 10200000)
+      return { err: 'Fuera de rango para UTM 17S (Este 100 000–900 000, Norte 9 000 000–10 200 000).' };
+    const g = utm17SToWgs84(a, b);
+    return { lat: g.lat, lng: g.lng };
+  }
+  let lat = a, lng = b, nota = '';
+  // Para Ecuador, longitudes cercanas a -80 y latitudes cercanas a 0: si vienen invertidas se corrige
+  if (Math.abs(lat) > 60 && Math.abs(lng) < 10) { lat = b; lng = a; nota = 'Se invirtió el orden (latitud, longitud).'; }
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180)
+    return { err: 'Latitud entre −90 y 90 y longitud entre −180 y 180.' };
+  return { lat, lng, nota };
+}
+
+function locQuitar() {
+  if (locMarker) { map.removeLayer(locMarker); locMarker = null; }
+  document.getElementById('loc-msg').textContent = '';
+}
+
+function locIr() {
+  const msg = document.getElementById('loc-msg');
+  const r = locLeer();
+  if (r.err) { msg.textContent = '⚠ ' + r.err; msg.className = 'loc-msg err'; return; }
+  const u = wgs84ToUtm17S(r.lng, r.lat);
+  msg.className = 'loc-msg';
+  msg.textContent = r.nota || '';
+  if (locMarker) map.removeLayer(locMarker);
+  const icon = L.divIcon({
+    className: 'loc-pin-wrap',
+    html: '<div class="loc-pin"><span class="loc-pulse"></span><span class="loc-pulse d2"></span><span class="loc-pin-ico">' + LOC_PIN_SVG + '</span></div>',
+    iconSize: [34, 44], iconAnchor: [17, 44], popupAnchor: [0, -40]
+  });
+  locMarker = L.marker([r.lat, r.lng], { icon, zIndexOffset: 3000, keyboard: false, title: 'Ubicación indicada' }).addTo(map);
+  locMarker.bindPopup(
+    '<b>Ubicación indicada</b><br>' +
+    'Lat: ' + r.lat.toFixed(6) + '<br>Lon: ' + r.lng.toFixed(6) + '<br>' +
+    'UTM 17S: ' + Math.round(u.x) + ' ; ' + Math.round(u.y) +
+    '<br><a href="#" onclick="locQuitar();return false;">Quitar pin</a>');
+  map.setView([r.lat, r.lng], Math.max(map.getZoom(), 17), { animate: true });
+}
+
+function locCambiarModo(m) {
+  locModo = m;
+  try { localStorage.setItem('sigeor_loc_modo', m); } catch (e) {}
+  const utm = m === 'utm';
+  document.getElementById('loc-la').textContent = utm ? 'Este (X)' : 'Latitud';
+  document.getElementById('loc-lb').textContent = utm ? 'Norte (Y)' : 'Longitud';
+  document.getElementById('loc-a').placeholder = utm ? '601637' : '-3.2581';
+  document.getElementById('loc-b').placeholder = utm ? '9614968' : '-79.9553';
+  document.getElementById('loc-hint').textContent = utm ? 'UTM WGS84 zona 17 Sur' : 'Grados decimales (WGS84)';
+  document.getElementById('loc-m-utm').classList.toggle('on', utm);
+  document.getElementById('loc-m-geo').classList.toggle('on', !utm);
+  document.getElementById('loc-msg').textContent = '';
+}
+
+const LocControl = L.Control.extend({
+  options: { position: 'bottomleft' },
+  onAdd() {
+    const d = L.DomUtil.create('div', 'loc-ctl leaflet-bar');
+    d.innerHTML =
+      '<button type="button" class="loc-toggle" id="loc-toggle" title="Ir a una coordenada">📍 Ubicarme</button>' +
+      '<div class="loc-panel" id="loc-panel" hidden>' +
+        '<div class="loc-modes">' +
+          '<button type="button" id="loc-m-utm" class="on" onclick="locCambiarModo(\'utm\')">UTM</button>' +
+          '<button type="button" id="loc-m-geo" onclick="locCambiarModo(\'geo\')">Geográficas</button>' +
+        '</div>' +
+        '<label><span id="loc-la">Este (X)</span><input id="loc-a" type="text" inputmode="decimal" autocomplete="off"></label>' +
+        '<label><span id="loc-lb">Norte (Y)</span><input id="loc-b" type="text" inputmode="decimal" autocomplete="off"></label>' +
+        '<div class="loc-hint" id="loc-hint"></div>' +
+        '<div class="loc-btns"><button type="button" class="loc-go" onclick="locIr()">Ir ↵</button>' +
+        '<button type="button" onclick="locQuitar()">Quitar</button></div>' +
+        '<div class="loc-msg" id="loc-msg" role="status"></div>' +
+      '</div>';
+    L.DomEvent.disableClickPropagation(d);
+    L.DomEvent.disableScrollPropagation(d);
+    d.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && (e.target.id === 'loc-a' || e.target.id === 'loc-b')) { e.preventDefault(); locIr(); }
+    });
+    d.querySelector('#loc-toggle').addEventListener('click', () => {
+      const p = d.querySelector('#loc-panel');
+      p.hidden = !p.hidden;
+      if (!p.hidden) setTimeout(() => d.querySelector('#loc-a').focus(), 0);
+    });
+    return d;
+  }
+});
+new LocControl().addTo(map);
+locCambiarModo(locModo);
+
 const cluster = L.markerClusterGroup({
   chunkedLoading: true, spiderfyOnMaxZoom: true,
   // Mantener los puntos aunque queden fuera de la vista: si el popup obliga a
